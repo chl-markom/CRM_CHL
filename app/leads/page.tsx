@@ -1,8 +1,9 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/app-state';
-import { LEADS, LEAD_FILTERS, skorLabel, skorTag } from '@/lib/data';
+import { LEADS, LEAD_FILTERS, type Lead, skorLabel, skorTag } from '@/lib/data';
 import Icon from '@/components/Icon';
 
 const MUTED = 'color-mix(in srgb, var(--color-text) 55%, transparent)';
@@ -11,7 +12,34 @@ export default function AllLeadsScreen() {
   const router = useRouter();
   const { leadMode, setLeadMode, setDrawer, flash } = useApp();
 
-  const leads = LEADS.map((l, i) => ({
+  /**
+   * Daftar lead datang dari Neon lewat `/api/leads`. Endpoint itu jatuh
+   * kembali ke placeholder Fase 1 bila database belum tersambung, jadi layar
+   * ini tidak pernah kosong — `source` dipakai untuk memberitahu pengguna dari
+   * mana angkanya berasal. Data placeholder juga dipakai sebagai keadaan awal
+   * agar tabel langsung tergambar tanpa kedipan.
+   */
+  const [rows, setRows] = useState<Lead[]>(LEADS);
+  const [source, setSource] = useState<'neon' | 'placeholder' | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    fetch('/api/leads', { cache: 'no-store' })
+      .then((r) => r.json() as Promise<{ leads?: Lead[]; source?: 'neon' | 'placeholder' }>)
+      .then((d) => {
+        if (!live || !d.leads) return;
+        setRows(d.leads);
+        setSource(d.source ?? null);
+      })
+      .catch(() => {
+        if (live) setSource('placeholder');
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const leads = rows.map((l, i) => ({
     ...l,
     skorClass: skorTag(l.skor),
     label: skorLabel(l.skor),
@@ -129,7 +157,9 @@ export default function AllLeadsScreen() {
             <Icon name="ph-caret-down" style={{ fontSize: 11, opacity: 0.55 }} />
           </button>
         ))}
-        <span style={{ marginLeft: 'auto', fontSize: 12.5, color: MUTED }}>126 lead · 2 filter aktif</span>
+        <span style={{ marginLeft: 'auto', fontSize: 12.5, color: MUTED }}>
+          {source === 'neon' ? `${rows.length} lead · dari Neon` : '126 lead · 2 filter aktif'}
+        </span>
       </div>
 
       <div
@@ -188,7 +218,7 @@ export default function AllLeadsScreen() {
         </thead>
         <tbody>
           {leads.map((l) => (
-            <tr key={l.nama} onClick={l.onClick} style={{ cursor: 'pointer', background: l.rowBg }}>
+            <tr key={l.hp} onClick={l.onClick} style={{ cursor: 'pointer', background: l.rowBg }}>
               <td>
                 <Icon name={l.check} style={{ fontSize: 15, opacity: 0.55 }} />
               </td>
@@ -218,7 +248,19 @@ export default function AllLeadsScreen() {
       </table>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 16, fontSize: 13 }}>
-        <span style={{ color: MUTED }}>Menampilkan 1–8 dari 126</span>
+        <span style={{ color: MUTED }}>
+          {source === 'neon'
+            ? `Menampilkan ${rows.length} lead tersimpan`
+            : `Menampilkan 1–${rows.length} dari 126`}
+        </span>
+        {source === 'placeholder' && (
+          <span style={{ fontSize: 12, color: MUTED }}>
+            · data contoh —{' '}
+            <a href="/setup" style={{ color: 'inherit' }}>
+              sambungkan database
+            </a>
+          </span>
+        )}
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
           <button type="button" className="btn btn-secondary btn-icon" onClick={() => flash('Halaman berikutnya')}>
             <Icon name="ph-caret-left" />

@@ -121,6 +121,9 @@ export const TITLES: Record<string, [string, string]> = {
   '/inventory/availability': ['Inventory', 'Availability'],
   '/mobile': ['Sales di lapangan', 'Tampilan HP'],
   '/states': ['Pola umum', 'Empty · Loading · Error'],
+  // Layar operasional, di luar dua belas menu yang dikunci PRD §4 — sengaja
+  // tidak dipasang di sidebar, dicapai lewat URL atau tautan di layar catatan.
+  '/setup': ['Operasional', 'Status layanan'],
 };
 
 export const LEAD_DETAIL_TITLE: [string, string] = ['Leads', 'Detail Lead'];

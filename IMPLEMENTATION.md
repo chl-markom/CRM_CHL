@@ -28,6 +28,7 @@ npm run build && npm start
 | `/inventory/availability` | Availability — Siteplan / Tabel |
 | `/mobile` | Tampilan HP sales (tiga layar) |
 | `/states` | Empty · Loading · Error |
+| `/setup` | Status layanan — Neon, Blob, kunci API |
 | rute lain | "Layar ini belum digambar" (modul Fase 2/3) |
 
 Detail Lead alternatif "Panel samping" muncul sebagai drawer di atas daftar, bukan rute
@@ -41,6 +42,44 @@ tersendiri — persis seperti pada mockup.
 - `lib/app-state.tsx` — state lintas layar: peran, tema, pilihan alternatif, papan pipeline.
 - `lib/nav.ts` — struktur 12 menu, dikunci sesuai PRD v2.0 §4.
 - `app/broadsheet.css` — design system Broadsheet, disalin apa adanya dari bundle desain.
+- `lib/env.ts` — pembacaan variabel lingkungan beserta aliasnya.
+- `lib/db.ts` — klien Neon, skema, kueri, dan uji koneksi.
+- `lib/blob.ts` — unggahan ke Vercel Blob dan uji koneksi.
+- `lib/api-guard.ts` — penjaga endpoint yang mengubah data.
+- `app/api/` — `health`, `setup`, `leads`, `upload`, `assets`.
+
+## Layanan
+
+Neon, Blob, dan kunci API semuanya **opsional dan gagal-lunak**: tanpa satu pun,
+setiap layar tetap tergambar memakai data placeholder Fase 1. Ini disengaja —
+tidak ada layar yang boleh gagal hanya karena sebuah layanan belum tersambung
+atau sedang tidak menjawab.
+
+| Endpoint | Perilaku |
+| --- | --- |
+| `GET /api/health` | Menghubungi Neon dan Blob sungguhan, batas waktu 8 detik per layanan. `200` bila keduanya sehat, `503` bila tidak. Tidak pernah membocorkan nilai rahasia — hanya nama variabel dan nama host. |
+| `POST /api/setup` | Membuat tabel, lalu mengisi data contoh **hanya bila tabel `leads` masih kosong**. Idempoten. |
+| `GET /api/leads` | Dari Neon bila tersambung; selain itu jatuh kembali ke placeholder dengan `source: 'placeholder'` dan alasannya. Selalu `200`. |
+| `POST /api/leads` | Menambah lead. Nomor HP ganda → `409` (deteksi duplikat PRD §5.1, ditegakkan lewat indeks unik). |
+| `POST /api/upload` | Multipart ke Vercel Blob. Hanya tipe gambar, maksimum 8 MB. URL-nya dicatat di tabel `assets` — pencatatan itu *best effort*, unggahan yang berhasil tidak dibatalkan hanya karena database sedang mati. |
+| `GET /api/assets` | Peta slot → URL, untuk memulihkan gambar yang pernah diunggah. |
+
+**Keamanan.** Semua endpoint yang mengubah data menolak permintaan lintas-asal.
+Di atas itu, `POST /api/setup` dan `POST /api/leads` mewajibkan header
+`x-api-key` bila `CRM_API_KEY` diisi. `POST /api/upload` sengaja tidak ikut:
+endpoint itu dipanggil `ImageSlot` dari peramban, yang tidak bisa membawa kunci
+tanpa membocorkannya ke setiap pengunjung — penyalahgunaan ditahan oleh batas
+tipe berkas, batas ukuran 8 MB, dan pola nama slot. Kunci API tidak diwajibkan:
+tanpa kunci aplikasi tetap jalan, dan `/setup` menandainya sebagai peringatan.
+
+Aplikasi ini belum punya autentikasi pengguna sama sekali — itu memang keadaan
+Fase 1. Selama belum ada, siapa pun yang bisa membuka situsnya bisa memanggil
+endpoint unggah dari halamannya sendiri.
+
+**Batas yang masih ada.** Layar Detail Lead, Pipeline, Dashboard, dan Inventory
+masih membaca `lib/data.ts`; baru All Leads yang membaca Neon. Menyambungkan
+sisanya berarti memodelkan tahap pipeline, unit, dan aktivitas di database —
+pekerjaan Fase 2, bukan bagian dari penyambungan layanan ini.
 
 ## Catatan implementasi
 
