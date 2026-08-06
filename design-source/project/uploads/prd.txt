@@ -1,0 +1,371 @@
+
+PRD — CRM Sales & Marketing
+Aplikasi web internal pendukung tim Sales & Marketing pengembang perumahan
+Versi 2.0 · dokumen ini dipakai untuk membuat DESIGN lebih dulu, sebelum ngoding.
+1. Ringkasan (1 paragraf)
+Satu aplikasi web CRM tempat tim Sales & Marketing pengembang perumahan bisa: menangkap dan mendistribusikan leads dari semua kanal (digital ads, pameran, referral, walk-in), mengejar follow-up lewat pipeline yang terlihat jelas, mengecek ketersediaan unit per cluster secara real-time, memproses transaksi dari booking → SPK → KPR → akad → handover, serta mengukur performa campaign dan penjualan lewat dashboard analitik. Semua jalan di browser, tanpa install apa pun.
+Masalah yang dipecahkan: hari ini data leads tersebar di WhatsApp, spreadsheet, dan catatan pribadi sales — akibatnya lead telat di-follow up, unit bisa dobel-booking, dan manajemen tidak punya angka pipeline yang bisa dipercaya.
+2. Pengguna & tujuan
+Pengguna
+Butuh apa
+Sales Executive / Agent
+Daftar leads miliknya, reminder follow-up harian, cek stok unit real-time, input booking dari HP saat di lapangan
+Sales Supervisor / Manager
+Bagi leads ke tim, pantau pipeline & target, approve diskon dan booking, lihat produktivitas tiap sales
+Marketing / Digital Marketing
+Kelola campaign, tahu kanal mana yang menghasilkan leads berkualitas, hitung biaya per lead & per closing
+Admin Sales / CRM Admin
+Verifikasi dokumen customer, update status KPR & jadwal akad, kelola master data cluster/unit/harga
+Manajemen / Direksi
+Laporan penjualan, revenue, forecast, dan funnel tanpa harus minta rekap manual
+
+Tujuan produk: menjadikan CRM ini satu-satunya sumber kebenaran untuk alur lead → prospek → booking → akad → handover, sehingga tidak ada lead yang hilang dan tidak ada unit yang dijual dua kali.
+Ukuran keberhasilan (target 3 bulan setelah rilis)
+Waktu respons pertama ke lead baru di bawah 15 menit pada jam kerja.
+100% leads tercatat di sistem (bukan di chat pribadi) — diukur dari selisih jumlah lead sistem vs laporan iklan.
+Nol kasus dobel-booking unit.
+Pipeline dan forecast bisa dilihat manajemen kapan saja tanpa rekap manual.
+3. Prinsip desain (untuk tahap design)
+Gaya: bersih, profesional, modern — nuansa *proptech / real-estate*.
+Layout: sidebar kiri tetap (navigasi bertingkat, bisa di-minimize), konten utama di kanan. Topbar tipis berisi judul menu, pencarian global, ikon notifikasi, dan avatar user.
+Warna: netral (putih/abu) + 1 warna aksen properti (hijau zaitun atau emas). Dukung mode terang & gelap.
+Warna status dipakai konsisten di seluruh aplikasi: hijau = tersedia/selesai, kuning = proses/booked, merah = terlambat/batal, abu = tidak aktif.
+Bahasa UI: Bahasa Indonesia.
+Responsif & mobile-first untuk sales: sales bekerja dari HP di lokasi pameran/site. Menu Leads, Follow Up, dan Availability harus nyaman dipakai satu tangan; sidebar jadi menu hamburger di HP.
+Padat tapi lapang: banyak layar berupa tabel/daftar panjang — gunakan kartu untuk ringkasan, tabel untuk detail, dan sediakan filter yang menempel di atas.
+Nuansa: ramah tapi kredibel; tombol aksi utama jelas; setiap daftar punya empty state dan loading state.
+4. Struktur navigasi — DIKUNCI (jangan ditambah/dikurangi)
+Sidebar berisi 12 item utama. Item bertanda ▸ punya submenu.
+
+#
+Menu utama
+Submenu
+1
+Dashboard
+—
+2
+Leads ▸
+All Leads · Pipeline · Lead Assignment · Lead Scoring
+3
+Sales ▸
+Follow Up · Appointment · Activities · Tasks
+4
+Inventory ▸
+Cluster · Unit · Availability
+5
+Transaction ▸
+Booking · SPK · KPR · Akad · Handover
+6
+Customer ▸
+Database · Documents · Payments · Communication
+7
+Marketing ▸
+Campaign · Lead Source · Attribution · Performance
+8
+Analytics ▸
+Funnel · Sales Report · Revenue · Forecast
+9
+Automation
+—
+10
+Notifications
+—
+11
+User Management
+—
+12
+Settings
+—
+
+Struktur menu di atas dikunci. Menu tidak boleh bertambah atau berkurang tanpa memperbarui PRD ini terlebih dahulu.
+5. Detail tiap layar
+5.1 Dashboard
+Pintu masuk harian. Isi dashboard berbeda per role (sales lihat angkanya sendiri, manager lihat angka tim).
+Sapaan ("Halo, [nama] 👋") + tanggal + ringkasan target bulan berjalan.
+Kartu KPI (4–6): Leads baru hari ini · Follow up jatuh tempo hari ini · Booking bulan ini · Nilai pipeline aktif · Unit tersedia · Pencapaian target (%).
+Grafik funnel ringkas: Lead → Prospek → Survey/Appointment → Booking → Akad.
+Panel "Butuh perhatian": lead belum di-follow up > 24 jam, booking yang mau expired, dokumen KPR kurang, jadwal akad minggu ini.
+Aktivitas terakhir tim (siapa input booking, siapa tambah lead) — boleh pakai data contoh dulu.
+Leaderboard sales bulan berjalan (top 5) — hanya untuk role supervisor ke atas.
+5.2 Leads
+All Leads
+Tabel semua lead: nama, kontak (telepon/WA/email), sumber, cluster/produk diminati, budget, skor, status, sales pemilik, tanggal masuk, aktivitas terakhir.
+Filter menempel di atas: status, sumber, sales, rentang tanggal, skor, cluster. Plus pencarian nama/nomor HP.
+Aksi: Tambah lead (manual), Import (Excel/CSV), Export, aksi massal (assign, ubah status, hapus).
+Deteksi duplikat: sistem memperingatkan bila nomor HP/email sudah ada, dan menawarkan gabungkan (merge).
+Klik baris → Detail Lead (panel samping atau halaman): profil, riwayat aktivitas lengkap (timeline), catatan, dokumen, tombol cepat WhatsApp/telepon, dan tombol Konversi ke Booking.
+Pipeline
+Tampilan Kanban dengan kolom sesuai tahap: Baru → Dihubungi → Tertarik (Prospek) → Survey/Presentasi → Negosiasi → Booking → Closing (Akad) → Lost.
+Kartu lead bisa di-drag antar kolom; setiap perpindahan otomatis tercatat di timeline.
+Header tiap kolom menampilkan jumlah lead + total nilai potensial.
+Kartu diberi tanda visual bila stagnan (tidak ada aktivitas > X hari).
+Saat memindahkan ke Lost, wajib pilih alasan (harga, lokasi, KPR ditolak, beli di kompetitor, tidak jadi beli, lainnya).
+Lead Assignment
+Halaman untuk supervisor: daftar lead belum ter-assign di kiri, daftar sales beserta beban kerjanya (jumlah lead aktif, kapasitas) di kanan.
+Assign satu per satu atau massal; mendukung round-robin otomatis dan aturan berbasis kondisi (mis. lead dari cluster A → tim A; lead dari Instagram → sales tertentu).
+Aturan reassign otomatis: bila lead tidak disentuh dalam X jam, kembalikan ke kolam (pool) atau lempar ke sales lain.
+Riwayat assignment tersimpan (siapa memberi ke siapa, kapan, alasannya).
+Lead Scoring
+Skor 0–100 dengan label Hot / Warm / Cold, tampil sebagai badge berwarna di seluruh aplikasi.
+Halaman ini berisi pengaturan bobot yang bisa diubah admin: kelengkapan data, kesesuaian budget dengan harga unit, sumber lead, tingkat respons, jumlah interaksi, minat cluster tertentu, kesiapan KPR.
+Tersedia simulasi: ubah bobot → lihat perkiraan sebaran skor pada data yang ada sebelum disimpan.
+Skor dihitung ulang otomatis setiap ada aktivitas baru pada lead.
+5.3 Sales
+Follow Up
+Layar kerja harian sales: daftar follow-up Terlambat / Hari ini / Mendatang dengan nama lead, cara kontak, catatan terakhir, dan tombol aksi cepat.
+Satu klik untuk catat hasil (terhubung, tidak diangkat, minta dihubungi lagi, tidak berminat) sekaligus jadwalkan follow-up berikutnya.
+Template pesan WhatsApp/email siap pakai dengan variabel (nama, cluster, harga, promo).
+Appointment
+Jadwal survey lokasi, presentasi, dan meeting dalam tampilan kalender (hari/minggu/bulan) dan daftar.
+Buat janji: pilih lead, jenis, tanggal & jam, lokasi/cluster, sales pendamping, catatan.
+Status janji: Terjadwal · Terkonfirmasi · Selesai · Tidak hadir · Dijadwal ulang. Wajib isi hasil kunjungan setelah selesai.
+Pengingat otomatis ke sales dan (opsional) ke customer H-1 dan H-2 jam.
+Activities
+Log seluruh interaksi: telepon, WhatsApp, email, kunjungan, catatan. Terhubung ke lead atau customer.
+Tampilan timeline dan tampilan tabel (bisa difilter per sales, jenis, tanggal) untuk kebutuhan audit supervisor.
+Aktivitas bisa dicatat manual maupun terisi otomatis dari sistem (perubahan status, pengiriman dokumen).
+Tasks
+Daftar tugas pribadi & tugas dari atasan: judul, deskripsi, prioritas, tenggat, terkait lead/transaksi mana, penerima tugas.
+Tampilan daftar dengan pengelompokan Terlambat / Hari ini / Minggu ini / Selesai.
+Tugas bisa dibuat otomatis oleh modul Automation (mis. "lengkapi dokumen KPR" saat booking dibuat).
+5.4 Inventory
+Cluster
+Daftar cluster/proyek: nama, lokasi, total unit, terjual, tersedia, rentang harga, progres pembangunan, status (aktif/soft launch/sold out).
+Detail cluster: deskripsi, fasilitas, siteplan (gambar), tipe-tipe unit, daftar harga, brosur yang bisa diunduh sales.
+Unit
+Master data unit: kode unit, blok/nomor, cluster, tipe, luas tanah & bangunan, posisi (hook/standar), harga dasar, harga jual, status.
+Aksi: tambah, ubah, import massal via Excel, ubah harga massal per tipe/cluster.
+Riwayat unit: pernah dibooking siapa, kapan dibatalkan, perubahan harga.
+Availability
+Tampilan siteplan / peta blok visual: tiap kavling berwarna sesuai status — Tersedia (hijau), Booked (kuning), Terjual (merah), Hold (abu), Tidak dijual (garis).
+Klik kavling → info ringkas unit + tombol Booking (jika tersedia) atau lihat pemilik proses (jika sudah diambil).
+Filter cluster, tipe, rentang harga, dan status. Tersedia juga tampilan tabel untuk yang lebih suka daftar.
+Ini layar yang paling sering dibuka sales di HP saat bersama customer — harus cepat dan jelas.
+5.5 Transaction
+Modul ini mengikuti alur berurutan. Tiap tahap punya daftar (list) + halaman detail + checklist dokumen.
+Booking
+Form booking: pilih customer/lead, pilih unit (hanya yang berstatus Tersedia), harga, diskon, nilai booking fee, cara bayar, sales pemilik.
+Saat booking disimpan, unit otomatis terkunci menjadi Booked — mencegah dobel-booking.
+Booking punya masa berlaku (mis. 7 hari). Mendekati expired → notifikasi; lewat batas → status Expired dan unit kembali Tersedia (bisa diperpanjang dengan approval).
+Diskon di atas batas tertentu memerlukan approval supervisor.
+Cetak/unduh bukti booking (PDF).
+SPK (Surat Pemesanan Kavling)
+Terbit dari booking yang sudah lunas booking fee-nya. Berisi nomor SPK, data customer, data unit, rincian harga, skema pembayaran (cash keras / cash bertahap / KPR).
+Checklist dokumen persyaratan; status: Draft → Menunggu tanda tangan → Ditandatangani → Batal.
+Unduh dokumen SPK (PDF) dari template.
+KPR
+Pipeline pengajuan KPR: Berkas dikumpulkan → Diajukan ke bank → Verifikasi/BI Checking → Approve / Approve sebagian / Reject → Akad bank.
+Data: bank tujuan, plafon diajukan, plafon disetujui, tenor, uang muka, nama analis bank, tanggal tiap tahap.
+Checklist berkas (KTP, KK, slip gaji, rekening koran, NPWP, dsb.) dengan status per berkas dan tombol unggah.
+Bila Reject: catat alasan, dan tawarkan tindak lanjut (ajukan ke bank lain / ubah ke skema cash / batalkan booking).
+Dukung pengajuan ke lebih dari satu bank untuk satu transaksi.
+Akad
+Penjadwalan akad kredit / AJB: tanggal, jam, lokasi, notaris, bank, pihak yang hadir.
+Checklist kesiapan sebelum akad (pelunasan DP, dokumen lengkap, unit siap serah).
+Status: Dijadwalkan → Selesai → Ditunda → Batal. Setelah Selesai, unit otomatis berstatus Terjual dan transaksi masuk perhitungan revenue.
+Handover
+Jadwal serah terima unit ke customer beserta checklist inspeksi (per ruangan/komponen).
+Unggah foto kondisi unit, catat daftar perbaikan (defect list) dan tenggatnya.
+Berita acara serah terima (PDF) + tanda tangan digital/scan. Status: Dijadwalkan → Serah terima → Masa retensi/perbaikan → Selesai.
+5.6 Customer
+Database
+Daftar customer (lead yang sudah bertransaksi): data diri, kontak, alamat, pekerjaan, unit yang dimiliki, status transaksi, sales penanggung jawab.
+Detail customer menampilkan 360° view: profil, unit, dokumen, pembayaran, komunikasi, dan seluruh riwayat aktivitas dalam satu halaman bertab.
+Tandai potensi referral / repeat buyer.
+Documents
+Penyimpanan dokumen per customer dengan kategori (identitas, SPK, KPR, akad, serah terima, lainnya).
+Status verifikasi tiap dokumen (Belum diunggah / Menunggu verifikasi / Terverifikasi / Ditolak + alasan).
+Indikator kelengkapan dokumen (%) dan pratinjau file langsung di aplikasi.
+Payments
+Jadwal & riwayat pembayaran: booking fee, DP (termasuk DP bertahap/cicilan), pelunasan, biaya-biaya lain.
+Tiap pembayaran: nominal, jatuh tempo, tanggal bayar, metode, bukti transfer (unggah), status (Lunas / Sebagian / Jatuh tempo / Terlambat).
+Ringkasan per customer: total harga, sudah dibayar, sisa, dan tunggakan.
+Pengingat otomatis H-3 sebelum jatuh tempo dan saat terlambat.
+Catatan: modul ini mencatat status pembayaran untuk kebutuhan sales, bukan menggantikan sistem akuntansi/keuangan. Rekonsiliasi tetap di Finance.
+Communication
+Riwayat komunikasi terpusat per customer: WhatsApp, email, telepon, dan catatan.
+Kirim pesan dari dalam aplikasi memakai template (ucapan, pengingat pembayaran, info progres pembangunan, undangan akad).
+Kirim broadcast ke segmen customer tertentu (mis. semua pemilik cluster A).
+5.7 Marketing
+Campaign
+Daftar campaign: nama, kanal (Meta Ads, Google Ads, TikTok, pameran, brosur, billboard, referral), cluster yang dipromosikan, periode, budget, status.
+Detail campaign menampilkan: leads masuk, cost per lead, jumlah booking, closing, dan ROI secara langsung.
+Setiap campaign punya kode/tautan pelacakan agar lead yang masuk otomatis terhubung ke campaign-nya.
+Lead Source
+Master data sumber lead beserta pengelompokannya (digital, offline, referral, organik).
+Perbandingan sumber: volume lead, kualitas (rata-rata skor), tingkat konversi ke booking, biaya per lead.
+Attribution
+Menjawab: campaign/kanal mana yang benar-benar menghasilkan closing, bukan sekadar banyak lead.
+Menampilkan perjalanan lead (touchpoint) dari kontak pertama sampai akad.
+Pilihan model atribusi sederhana: kontak pertama · kontak terakhir · rata (linear).
+Performance
+Dashboard performa marketing: tren leads per periode, biaya per lead, biaya per closing, perbandingan antar kanal dan antar cluster.
+Bandingkan rencana vs realisasi budget dan target leads.
+5.8 Analytics
+Funnel
+Visualisasi corong Lead → Prospek → Appointment → Booking → SPK → Akad, lengkap dengan tingkat konversi antar tahap dan rata-rata lama waktu di tiap tahap.
+Bisa dipecah (breakdown) per sales, cluster, sumber lead, dan periode — untuk menemukan di mana kebocoran terjadi.
+Sales Report
+Laporan penjualan per periode, per sales, per cluster, per tipe unit.
+Pencapaian target vs realisasi (unit dan rupiah), termasuk perhitungan dasar komisi sales.
+Ekspor ke Excel/PDF, dan bisa dijadwalkan terkirim otomatis (mingguan/bulanan).
+Revenue
+Nilai transaksi: booked (sudah booking), contracted (sudah SPK/akad), dan collected (uang yang sudah masuk) — tiga angka berbeda yang sering tertukar, jadi harus diberi label sangat jelas.
+Tren bulanan, komposisi per cluster/tipe, dan daftar piutang jatuh tempo.
+Forecast
+Proyeksi penjualan berdasarkan nilai pipeline dikali probabilitas tiap tahap.
+Perkiraan pencapaian target akhir bulan/kuartal, dengan penanda bila kemungkinan meleset.
+Skenario sederhana: optimis / realistis / pesimis.
+5.9 Automation
+Halaman pengaturan aturan otomatis berbentuk "Jika ... maka ...", dengan daftar aturan aktif dan tombol nyala/mati per aturan.
+Pemicu (trigger): lead baru masuk · status berubah · follow-up terlewat · booking mendekati expired · pembayaran jatuh tempo · dokumen belum lengkap · akad H-3 · unit stagnan.
+Aksi: assign ke sales · kirim WhatsApp/email dari template · buat task · kirim notifikasi ke supervisor · ubah status · naikkan eskalasi.
+Setiap aturan punya riwayat eksekusi (kapan jalan, ke lead/customer mana, berhasil atau gagal).
+Sediakan beberapa template aturan siap pakai agar admin tidak mulai dari nol.
+5.10 Notifications
+Pusat notifikasi (ikon lonceng di topbar + halaman penuh) dengan pengelompokan: Tugas · Lead · Transaksi · Pembayaran · Sistem.
+Kanal: dalam aplikasi, email, WhatsApp, dan push (bila dipasang sebagai PWA).
+Pengaturan per pengguna: pilih notifikasi apa yang ingin diterima dan lewat kanal mana, plus jam tenang (quiet hours).
+Tandai sudah dibaca / tandai semua; klik notifikasi langsung menuju objek terkait.
+5.11 User Management
+Daftar pengguna: nama, email, role, tim/cluster, status aktif, login terakhir.
+Role bawaan: Super Admin · Sales Manager · Supervisor · Sales Executive · Marketing · Admin Sales · Viewer (manajemen).
+Pengaturan hak akses per modul (lihat / tambah / ubah / hapus / approve) dan batasan data (sales hanya melihat lead miliknya; supervisor melihat timnya).
+Struktur tim: siapa atasan siapa — dipakai untuk assignment, approval, dan laporan.
+Log aktivitas (audit trail): siapa mengubah apa dan kapan, khususnya pada harga, diskon, dan status transaksi.
+5.12 Settings
+Profil perusahaan: nama, logo, alamat — dipakai pada dokumen cetak.
+Master data: status lead, alasan lost, jenis aktivitas, tipe unit, daftar bank rekanan, notaris.
+Aturan bisnis: masa berlaku booking, batas diskon per role, batas SLA follow-up, target penjualan per periode.
+Template: pesan WhatsApp/email, dokumen SPK, bukti booking, berita acara serah terima.
+Integrasi: WhatsApp Business API, form website, iklan digital, penyimpanan file.
+Preferensi tampilan: mode terang/gelap, format tanggal, mata uang, zona waktu.
+6. Alur status & aturan bisnis inti
+Status lead
+Baru → Dihubungi → Prospek → Appointment → Negosiasi → Booking → Closing. Cabang: Lost (wajib alasan) dan Nurture (belum siap, dijadwalkan dihubungi lagi).
+Status unit
+Status
+Arti
+Dipicu oleh
+Tersedia
+Bisa dijual
+Kondisi awal / booking batal atau expired
+Hold
+Ditahan sementara (mis. permintaan manajemen)
+Manual oleh admin
+Booked
+Sudah dibooking, terkunci untuk lead lain
+Booking dibuat
+Terjual
+Transaksi tuntas
+Akad berstatus Selesai
+Tidak dijual
+Bukan stok jual (fasum, kantor, dsb.)
+Manual oleh admin
+
+Aturan yang harus dijaga sistem
+Satu unit hanya boleh punya satu booking aktif. Sistem menolak booking kedua atas unit yang sama.
+Lead tidak boleh tanpa pemilik lebih dari batas waktu yang ditentukan — masuk kolam untuk di-assign ulang.
+Diskon di atas batas role wajib melalui approval sebelum booking sah.
+Perubahan harga, diskon, dan status transaksi selalu tercatat di audit trail — tidak bisa diedit diam-diam.
+Data lead/customer tidak dihapus permanen, hanya diarsipkan, demi jejak audit.
+7. Komponen & pola umum
+Sidebar bertingkat dengan ikon + label, submenu bisa dibuka/tutup, item aktif ter-highlight.
+Kartu (card) sudut membulat, bayangan halus, untuk KPI dan ringkasan.
+Tabel standar dengan: pencarian, filter, urutkan, kolom bisa disembunyikan, halaman (pagination), pilih banyak baris untuk aksi massal, dan tombol ekspor.
+Badge status berwarna konsisten di seluruh aplikasi.
+Panel samping (drawer) untuk detail cepat, agar pengguna tidak kehilangan konteks daftar.
+Timeline aktivitas dengan ikon per jenis interaksi.
+Tombol utama warna aksen; sekunder outline; aksi destruktif merah dengan konfirmasi.
+Toast untuk notifikasi singkat ("Booking berhasil disimpan").
+Loading & empty state di tiap layar — jangan biarkan layar kosong tanpa penjelasan; empty state selalu menawarkan aksi berikutnya.
+Toleran error: bila API gagal, tampilkan pesan ramah + tombol "Coba lagi".
+Pencarian global di topbar: cari lead, customer, unit, atau nomor transaksi dari mana saja.
+8. Hak akses per role (ringkas)
+Modul
+Sales
+Supervisor
+Marketing
+Admin Sales
+Manajemen
+Leads
+Miliknya
+Tim
+Lihat semua
+Semua
+Lihat semua
+Sales (follow up, task)
+Miliknya
+Tim
+—
+Lihat
+Lihat
+Inventory
+Lihat
+Lihat
+Lihat
+Kelola
+Lihat
+Transaction
+Input miliknya
+Approve
+—
+Kelola semua
+Lihat
+Customer
+Miliknya
+Tim
+Lihat
+Kelola
+Lihat
+Marketing
+—
+Lihat
+Kelola
+—
+Lihat
+Analytics
+Miliknya
+Tim
+Marketing
+Lihat
+Semua
+Automation / Users / Settings
+—
+—
+—
+—
+Super Admin
+
+9. Di luar cakupan (Non-goals) — untuk sesi ini
+Bukan sistem akuntansi/keuangan. Pembayaran dicatat untuk kebutuhan sales; jurnal dan rekonsiliasi tetap di sistem Finance.
+Bukan aplikasi untuk customer (belum ada portal customer atau aplikasi mobile terpisah).
+Belum ada manajemen konstruksi/progres pembangunan detail.
+Belum ada perhitungan komisi & payroll yang mendalam — hanya angka dasar di laporan.
+Belum ada integrasi otomatis ke sistem bank (status KPR diinput manual oleh admin).
+Tidak ada pembayaran online di dalam aplikasi.
+10. Catatan teknis (untuk tahap ngoding, bukan untuk design)
+Hosting & deploy: Vercel (Next.js), auto-deploy dari GitHub.
+Database: Neon Postgres via `DATABASE_URL`.
+File & dokumen: Vercel Blob via `BLOB_READ_WRITE_TOKEN` — database hanya menyimpan alamat/metadata.
+Autentikasi: login email/password atau SSO, dengan role-based access control (berbeda dari PRD sebelumnya yang single-user).
+Notifikasi: email + WhatsApp Business API (mis. via penyedia resmi); push lewat PWA bila diperlukan.
+Pekerjaan terjadwal (reminder, escalation, laporan berkala): cron job Vercel.
+Opsional AI (bila ingin melanjutkan aset PRD lama): ringkasan lead, saran follow-up, dan tanya-jawab atas dokumen internal — ditaruh di fase 3, bukan fase 1.
+Aturan keras: API key tidak pernah masuk kode; `.env` masuk `.gitignore`.
+Data pribadi customer (KTP, slip gaji) wajib dibatasi aksesnya per role dan tercatat siapa yang membukanya.
+11. Roadmap bertahap
+Fase
+Isi
+Kenapa duluan
+Fase 1 — Fondasi
+Dashboard, Leads (All Leads, Pipeline, Assignment), Sales (Follow Up, Activities), Inventory (Cluster, Unit, Availability), User Management, Settings dasar
+Menghentikan kebocoran lead dan dobel-booking — dua masalah paling mahal
+Fase 2 — Transaksi & customer
+Transaction lengkap (Booking → Handover), Customer (Database, Documents, Payments), Notifications, Analytics (Funnel, Sales Report)
+Setelah data lead & unit rapi, alur transaksi bisa dipercaya
+Fase 3 — Optimasi
+Marketing (Campaign, Attribution, Performance), Lead Scoring, Automation, Revenue & Forecast, Communication, fitur AI opsional
+Butuh data historis beberapa bulan agar hasilnya bermakna
+
+Catatan untuk tahap design: seluruh 12 menu tetap digambar sekarang agar struktur navigasi final. Roadmap hanya mengatur urutan pembangunan, bukan mengurangi cakupan design.
