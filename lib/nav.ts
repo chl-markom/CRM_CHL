@@ -121,6 +121,10 @@ export const TITLES: Record<string, [string, string]> = {
   '/inventory/availability': ['Inventory', 'Availability'],
   '/mobile': ['Sales di lapangan', 'Tampilan HP'],
   '/states': ['Pola umum', 'Empty · Loading · Error'],
+  // Modulnya tetap bertanda F2 di sidebar — Documents, Payments, dan
+  // Communication belum digambar. Layar Database dikerjakan lebih dulu karena
+  // ia yang menyimpan datanya.
+  '/customer/database': ['Customer', 'Database'],
   // Layar operasional, di luar dua belas menu yang dikunci PRD §4 — sengaja
   // tidak dipasang di sidebar, dicapai lewat URL atau tautan di layar catatan.
   '/setup': ['Operasional', 'Status layanan'],

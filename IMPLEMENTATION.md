@@ -28,6 +28,7 @@ npm run build && npm start
 | `/inventory/availability` | Availability — Siteplan / Tabel |
 | `/mobile` | Tampilan HP sales (tiga layar) |
 | `/states` | Empty · Loading · Error |
+| `/customer/database` | Database Customer — pembeli & keadaan transaksinya |
 | `/setup` | Status layanan — Neon, Blob, kunci API |
 | rute lain | "Layar ini belum digambar" (modul Fase 2/3) |
 
@@ -64,6 +65,9 @@ atau sedang tidak menjawab.
 | `POST /api/upload` | Multipart ke Vercel Blob. Hanya tipe gambar, maksimum 8 MB. URL-nya dicatat di tabel `assets` — pencatatan itu *best effort*, unggahan yang berhasil tidak dibatalkan hanya karena database sedang mati. |
 | `GET /api/assets` | Peta slot → URL, untuk memulihkan gambar yang pernah diunggah. |
 | `POST /api/leads/analyze` | Analisis lead dengan OpenAI, dibalas sebagai teks mengalir (`text/plain`). |
+| `GET /api/customers` | Dari Neon; jatuh kembali ke placeholder bila kosong atau tidak tersedia. |
+| `POST /api/customers` | Tambah customer; NIK ganda → `409`. |
+| `PATCH /api/customers/[id]` | Ubah tahap, status KPR, jadwal follow up, catatan, terbayar, dokumen. |
 
 ## Analisis lead dengan AI
 
@@ -101,8 +105,58 @@ Aplikasi ini belum punya autentikasi pengguna sama sekali — itu memang keadaan
 Fase 1. Selama belum ada, siapa pun yang bisa membuka situsnya bisa memanggil
 endpoint unggah dari halamannya sendiri.
 
+## Database Customer
+
+Customer adalah lead yang sudah membeli. Perjalanannya dimulai di booking dan
+berakhir di serah terima kunci, jadi bentuk datanya berbeda dari lead: lead
+dinilai dari seberapa mungkin ia membeli, customer dicatat dari sejauh mana
+transaksinya berjalan dan berkas apa yang masih kurang.
+
+Kolomnya dipilih untuk melayani dua pekerjaan nyata, dan kolom yang tidak
+melayani salah satunya sengaja tidak dipasang:
+
+| Kelompok | Kolom | Untuk siapa |
+| --- | --- | --- |
+| Identitas | `nama`, `nik`, `npwp`, `alamat` | Admin — bahan SPK dan akad |
+| Kontak | `hp`, `email`, `kontak_darurat` | Sales — sebelum menelepon |
+| Kemampuan bayar | `pekerjaan`, `perusahaan`, `penghasilan_bulanan` | Penentu lolos KPR |
+| Unit | `cluster`, `unit`, `tipe_unit`, `harga` | Keduanya |
+| Pembayaran | `metode_bayar`, `bank_kpr`, `status_kpr`, `dp`, `terbayar` | Admin — tagihan & pelunasan |
+| Perjalanan | `tahap`, `tanggal_booking`, `tanggal_akad` | Supervisor — posisi transaksi |
+| Tindak lanjut | `sales`, `followup_berikutnya`, `catatan` | Sales — siapa dihubungi kapan |
+| Administrasi | `dokumen` (JSONB) | Admin — berkas yang menahan akad |
+
+**Tahap transaksi** berbeda dari tahap pipeline lead: pipeline berhenti di
+"Closing (Akad)", perjalanan customer justru dimulai dari booking —
+Booking → SPK → Pengajuan KPR → Akad → Serah terima, dengan Batal sebagai
+jalan keluar.
+
+**`status_kpr` berdiri sendiri**, tidak dilebur ke `tahap`. KPR ditolak adalah
+penyebab batal nomor satu di penjualan rumah, dan supervisor perlu melihatnya
+tanpa membuka satu per satu.
+
+**NIK unik lewat indeks parsial**, bukan `UNIQUE` biasa: nomor KTP adalah
+identitas sungguhan seorang pembeli dan tidak boleh ganda, tetapi customer yang
+NIK-nya belum terkumpul tetap harus bisa disimpan. Nomor HP sengaja *tidak*
+dibuat unik — pasangan suami-istri lazim memakai satu nomor.
+
+**Daftar dokumen dikunci di kode**, isinya disimpan sebagai JSONB. Admin butuh
+senarai yang sama untuk setiap customer supaya bisa melihat sekilas mana yang
+kurang; kalau daftarnya lepas di database, tiap baris akan punya bentuk sendiri.
+
+**Urutan bawaan layar adalah jadwal follow up** — paling terlambat di atas, yang
+belum dijadwalkan di bawah. Itu bukan selera: layar ini dibuka untuk menjawab
+"siapa yang harus saya hubungi sekarang".
+
+`PATCH /api/customers/[id]` hanya menerima kolom yang berubah dalam pekerjaan
+sehari-hari: tahap, status KPR, jadwal follow up, catatan, jumlah terbayar, dan
+centang dokumen. Mengoreksi NIK atau nilai transaksi adalah pekerjaan lain yang
+pantas punya jejak auditnya sendiri, dan tidak lewat jalur ini.
+
 **Batas yang masih ada.** Layar Detail Lead, Pipeline, Dashboard, dan Inventory
-masih membaca `lib/data.ts`; baru All Leads yang membaca Neon. Menyambungkan
+masih membaca `lib/data.ts`; baru All Leads dan Database Customer yang membaca
+Neon. Customer belum tersambung ke lead asalnya — kolom `lead_id` sudah ada dan
+sudah ber-FK, tapi belum ada alur "ubah lead ini jadi customer" yang mengisinya. Menyambungkan
 sisanya berarti memodelkan tahap pipeline, unit, dan aktivitas di database —
 pekerjaan Fase 2, bukan bagian dari penyambungan layanan ini.
 

@@ -25,6 +25,7 @@ interface ServiceState {
   name?: string;
   tables?: string[];
   leadCount?: number;
+  customerCount?: number;
   migrated?: boolean;
   count?: number;
   model?: string;
@@ -128,11 +129,13 @@ export default function SetupScreen() {
     setResult(null);
     try {
       const r = await fetch('/api/setup', { method: 'POST' });
+      type Seeded = { inserted: number; skipped: boolean };
       const d = (await r.json()) as {
         ok?: boolean;
         error?: string;
-        seeded?: { inserted: number; skipped: boolean };
+        seeded?: { leads: Seeded; customers: Seeded };
         leadCount?: number;
+        customerCount?: number;
       };
       if (!r.ok || !d.ok) {
         setResult(
@@ -142,11 +145,18 @@ export default function SetupScreen() {
               : `Gagal (${r.status})`),
         );
       } else {
-        setResult(
-          d.seeded?.skipped
-            ? `Tabel siap. Data sudah ada — ${d.leadCount} lead, tidak ada yang ditimpa.`
-            : `Tabel dibuat dan diisi ${d.seeded?.inserted ?? 0} lead contoh.`,
-        );
+        // Lead dan customer bisa berbeda nasib: deployment yang sudah pernah
+        // di-seed sebelum tabel customer ada akan melewati lead tapi mengisi
+        // customer, jadi keduanya dilaporkan terpisah.
+        const bagian = [
+          d.seeded?.leads.skipped
+            ? `${d.leadCount ?? 0} lead sudah ada`
+            : `${d.seeded?.leads.inserted ?? 0} lead contoh diisi`,
+          d.seeded?.customers.skipped
+            ? `${d.customerCount ?? 0} customer sudah ada`
+            : `${d.seeded?.customers.inserted ?? 0} customer contoh diisi`,
+        ];
+        setResult(`Tabel siap. ${bagian.join(' · ')}. Tidak ada data yang ditimpa.`);
       }
     } catch (e) {
       setResult(e instanceof Error ? e.message : String(e));
@@ -238,6 +248,10 @@ export default function SetupScreen() {
               ['Balasan', s.database.latencyMs != null ? `${s.database.latencyMs} ms` : '—'],
               ['Tabel', s.database.tables?.length ? s.database.tables.join(', ') : '—'],
               ['Lead tersimpan', s.database.leadCount != null ? String(s.database.leadCount) : '—'],
+              [
+                'Customer tersimpan',
+                s.database.customerCount != null ? String(s.database.customerCount) : '—',
+              ],
             ]}
           />
           <Row

@@ -28,6 +28,7 @@ export async function POST(req: Request) {
       seeded,
       tables: state.tables ?? [],
       leadCount: state.leadCount ?? 0,
+      customerCount: state.customerCount ?? 0,
     });
   } catch (e) {
     const configError = e instanceof DatabaseNotConfiguredError;
