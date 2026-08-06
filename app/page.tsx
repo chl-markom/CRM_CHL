@@ -99,6 +99,9 @@ export default function NotesScreen() {
         <Link href="/states" className="btn btn-secondary">
           Empty / loading / error
         </Link>
+        <Link href="/setup" className="btn btn-secondary">
+          Status layanan
+        </Link>
       </div>
     </div>
   );

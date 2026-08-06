@@ -6,14 +6,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * User-fillable image placeholder — the React port of the prototype's
  * `<image-slot>` custom element (project/image-slot.js).
  *
- * Siteplans and cluster photography are placeholders in this build, as
- * agreed in the design chat: drop a real image onto a slot (or click to
- * browse) and it shows immediately. The prototype persisted the drop to a
- * sidecar file through its design-tool bridge; here the fill lasts for the
- * session, which is all a mock needs — swap in real `src` values when the
- * asset library exists.
+ * Drop a real image onto a slot (or click to browse) and it shows
+ * immediately. Where the prototype persisted the drop through its design-tool
+ * bridge, this build uploads it to Vercel Blob and records the URL in Neon
+ * (`POST /api/upload`), so siteplans and cluster photography survive a reload.
+ *
+ * When neither service is configured the component falls back to the mock
+ * behaviour: a local object URL that lasts for the session. The optimistic
+ * preview is shown either way, so the slot never feels slow.
  */
 export default function ImageSlot({
+  id,
   placeholder = 'Drop an image',
   src,
   alt = '',
@@ -25,6 +28,8 @@ export default function ImageSlot({
 }) {
   const [url, setUrl] = useState<string | undefined>(src);
   const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const objectUrl = useRef<string | null>(null);
 
@@ -35,12 +40,63 @@ export default function ImageSlot({
     [],
   );
 
-  const take = useCallback((file: File | undefined) => {
-    if (!file || !file.type.startsWith('image/')) return;
-    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-    objectUrl.current = URL.createObjectURL(file);
-    setUrl(objectUrl.current);
-  }, []);
+  // Tampilkan kembali gambar yang pernah diunggah untuk slot ini.
+  useEffect(() => {
+    if (!id || src) return;
+    let live = true;
+    fetch('/api/assets')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { assets?: Record<string, string> } | null) => {
+        const saved = d?.assets?.[id];
+        // Jangan timpa gambar yang baru saja dijatuhkan pengguna.
+        if (live && saved && !objectUrl.current) setUrl(saved);
+      })
+      .catch(() => {
+        /* aset tersimpan bersifat tambahan — diamkan bila tidak terjangkau */
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, src]);
+
+  const take = useCallback(
+    (file: File | undefined) => {
+      if (!file || !file.type.startsWith('image/')) return;
+      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+      objectUrl.current = URL.createObjectURL(file);
+      setUrl(objectUrl.current);
+      setError(null);
+
+      // Tanpa `id` tidak ada slot yang bisa dijadikan kunci — pratinjau lokal saja.
+      if (!id) return;
+
+      const body = new FormData();
+      body.append('slot', id);
+      body.append('file', file);
+
+      setBusy(true);
+      fetch('/api/upload', { method: 'POST', body })
+        .then(async (r) => {
+          const data = (await r.json().catch(() => null)) as
+            | { ok?: boolean; url?: string; error?: string }
+            | null;
+          if (!r.ok || !data?.ok || !data.url) {
+            // 503 = Blob belum dipasang. Itu keadaan yang sah untuk prototipe,
+            // jadi cukup pertahankan pratinjau lokal tanpa memerahkan layar.
+            if (r.status !== 503) setError(data?.error ?? `Unggah gagal (${r.status})`);
+            return;
+          }
+          setUrl(data.url);
+          if (objectUrl.current) {
+            URL.revokeObjectURL(objectUrl.current);
+            objectUrl.current = null;
+          }
+        })
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Unggah gagal'))
+        .finally(() => setBusy(false));
+    },
+    [id],
+  );
 
   return (
     <div
@@ -114,6 +170,24 @@ export default function ImageSlot({
               opacity: over ? 1 : 0.35,
             }}
           />
+        )}
+        {(busy || error) && (
+          <span
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: 0,
+              padding: '4px 8px',
+              fontSize: 11,
+              lineHeight: 1.35,
+              color: '#fff',
+              background: error ? 'rgba(160,40,30,.88)' : 'rgba(0,0,0,.62)',
+              pointerEvents: 'none',
+            }}
+          >
+            {error ?? 'Mengunggah…'}
+          </span>
         )}
       </div>
       <input
