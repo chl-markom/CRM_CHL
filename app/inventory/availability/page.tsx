@@ -1,97 +1,142 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import { useApp } from '@/lib/app-state';
-import { AVAIL_FILTERS, KAV_STATUS, kavCode, statusInk, statusSolid } from '@/lib/data';
+import { useInventory } from '@/lib/use-inventory';
+import { STATUS_UNIT, ringkasCluster, statusUnitInk, statusUnitSolid } from '@/lib/inventory';
+import { rupiah } from '@/lib/customer';
 import Icon from '@/components/Icon';
 import ImageSlot from '@/components/ImageSlot';
 
 const MUTED = 'color-mix(in srgb, var(--color-text) 55%, transparent)';
+const FAINT = 'color-mix(in srgb, var(--color-text) 40%, transparent)';
 
 /**
- * The screen sales open most often, usually on a phone standing next to the
- * customer (PRD §5.4) — siteplan first, unit detail beside it.
+ * Availability — kavling per cluster, dalam siteplan atau tabel.
+ *
+ * Statusnya bisa diubah langsung dari sini: itulah gerakan yang paling sering
+ * dilakukan admin inventaris, dan memaksanya lewat layar lain hanya menambah
+ * langkah tanpa menambah ketelitian.
  */
 export default function AvailabilityScreen() {
-  const { availTab, setAvailTab, kav, setKav, setDialog, flash } = useApp();
+  const { availTab, setAvailTab, flash } = useApp();
+  const { clusters, units, source, reason, loading, simpan } = useInventory();
 
-  const count = (st: string) => KAV_STATUS.filter((x) => x === st).length;
-  const legend = [
-    { label: 'Tersedia', color: 'var(--color-accent)', border: 'var(--color-accent)', n: count('Tersedia') },
-    { label: 'Booked', color: 'var(--color-process-yellow)', border: 'var(--color-process-yellow)', n: count('Booked') },
-    { label: 'Terjual', color: 'var(--color-accent-2)', border: 'var(--color-accent-2)', n: count('Terjual') },
-    { label: 'Hold', color: 'var(--color-neutral-400)', border: 'var(--color-neutral-400)', n: count('Hold') },
-    { label: 'Tidak dijual', color: 'transparent', border: 'color-mix(in srgb, var(--color-text) 45%, transparent)', n: count('Tidak dijual') },
-  ];
+  const [cluster, setCluster] = useState<string>('');
+  const [fStatus, setFStatus] = useState('Semua');
+  const [fTipe, setFTipe] = useState('Semua');
+  const [pilih, setPilih] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  const kst = kav == null ? null : KAV_STATUS[kav];
-  const [kbg, kfg] = kst ? statusInk(kst) : ['', ''];
-  const detail =
-    kav == null || !kst
-      ? null
-      : {
-          code: 'Unit ' + kavCode(kav),
-          status: kst,
-          bg: kbg,
-          fg: kfg,
-          canBook: kst === 'Tersedia',
-          taken: kst === 'Booked' || kst === 'Terjual',
-          owner: kst === 'Booked' ? 'Sales B' : 'Sales A',
-          ownerMeta: kst === 'Booked' ? 'booking berlaku sampai 9 Agu' : 'akad selesai 14 Jul',
-          rows: [
-            { k: 'Blok / nomor', v: 'A / ' + String(kav + 1).padStart(2, '0') },
-            { k: 'Luas tanah / bangunan', v: '90 m² / 45 m²' },
-            { k: 'Posisi', v: kav % 7 === 0 ? 'Hook' : 'Standar' },
-            { k: 'Harga jual', v: 'Rp 812.000.000' },
-            { k: 'Skema', v: 'KPR · cash bertahap' },
-          ],
-        };
+  const readOnly = source !== 'neon';
+  const clusterAktif = cluster || clusters[0]?.nama || '';
 
-  const availRows = KAV_STATUS.slice(0, 8).map((st, i) => {
-    const [bg, fg] = statusInk(st);
-    return {
-      code: kavCode(i),
-      tipe: '45/90',
-      luas: '90 / 45 m²',
-      posisi: i % 7 === 0 ? 'Hook' : 'Standar',
-      sell: 'Rp 812 jt',
-      status: st,
-      bg,
-      fg,
-      action: st === 'Tersedia' ? 'Booking' : 'Lihat proses',
-      onClick: () =>
-        st === 'Tersedia' ? setDialog(true) : flash('Unit ' + st.toLowerCase() + ' — dipegang Sales B'),
-    };
-  });
+  const unitCluster = useMemo(
+    () => units.filter((u) => u.cluster === clusterAktif),
+    [units, clusterAktif],
+  );
+
+  const terlihat = useMemo(
+    () =>
+      unitCluster.filter(
+        (u) =>
+          (fStatus === 'Semua' || u.status === fStatus) && (fTipe === 'Semua' || u.tipe === fTipe),
+      ),
+    [unitCluster, fStatus, fTipe],
+  );
+
+  const ringkas = ringkasCluster(unitCluster);
+  const tipeTersedia = [...new Set(unitCluster.map((u) => u.tipe))].sort();
+  const unitDipilih = units.find((u) => u.id === pilih) ?? null;
+
+  async function ubahStatus(unitId: number, status: string) {
+    if (readOnly) {
+      flash('Data contoh — sambungkan database untuk mengubah status unit.');
+      return;
+    }
+    setBusy(true);
+    const galat = await simpan({ unitId, status });
+    setBusy(false);
+    flash(galat ?? `Status unit diubah menjadi ${status}`);
+    if (!galat) setPilih(null);
+  }
 
   return (
     <div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 18 }}>
-        {AVAIL_FILTERS.map((label, i) => (
-          <button
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+        {(
+          [
+            ['Total kavling', String(ringkas.total), 'di cluster ini'],
+            ['Tersedia', String(ringkas.tersedia), 'siap dijual'],
+            ['Booked', String(ringkas.booked), 'menunggu akad'],
+            ['Terjual', String(ringkas.terjual), rupiah(ringkas.nilaiTerjual)],
+          ] as const
+        ).map(([label, nilai, catatan]) => (
+          <div
             key={label}
-            type="button"
-            onClick={() => flash('Filter ' + label)}
-            className="hov-6"
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              cursor: 'pointer',
-              font: 'inherit',
-              fontSize: 13,
-              whiteSpace: 'nowrap',
-              padding: '7px 11px',
+              flex: '1 1 140px',
+              padding: '12px 14px',
               border: '1px solid var(--color-divider)',
-              borderRadius: 2,
-              background: i === 0 ? 'color-mix(in srgb, var(--color-accent) 12%, transparent)' : 'transparent',
-              color: 'inherit',
+              borderTop: '2px solid var(--color-accent)',
+              background: 'var(--color-surface)',
             }}
           >
-            {label}
-            <Icon name="ph-caret-down" style={{ fontSize: 11, opacity: 0.55 }} />
-          </button>
+            <div style={{ fontSize: 10.5, letterSpacing: '.12em', textTransform: 'uppercase', color: FAINT }}>
+              {label}
+            </div>
+            <div style={{ fontSize: 26, fontFamily: 'var(--font-heading)', margin: '4px 0 2px' }}>{nilai}</div>
+            <div style={{ fontSize: 12, color: MUTED }}>{catatan}</div>
+          </div>
         ))}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+        <select
+          value={clusterAktif}
+          onChange={(e) => {
+            setCluster(e.target.value);
+            setPilih(null);
+          }}
+          className="input"
+          style={{ width: 'auto', fontSize: 13 }}
+          aria-label="Cluster"
+        >
+          {clusters.map((c) => (
+            <option key={c.id}>{c.nama}</option>
+          ))}
+        </select>
+
+        <select
+          value={fTipe}
+          onChange={(e) => setFTipe(e.target.value)}
+          className="input"
+          style={{ width: 'auto', fontSize: 13 }}
+          aria-label="Tipe"
+        >
+          <option>Semua</option>
+          {tipeTersedia.map((t) => (
+            <option key={t}>{t}</option>
+          ))}
+        </select>
+
+        <select
+          value={fStatus}
+          onChange={(e) => setFStatus(e.target.value)}
+          className="input"
+          style={{ width: 'auto', fontSize: 13 }}
+          aria-label="Status"
+        >
+          <option>Semua</option>
+          {STATUS_UNIT.map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontSize: 11, letterSpacing: '.1em', textTransform: 'uppercase', color: FAINT }}>
+            Tampilan
+          </span>
           <div className="seg">
             <label className="seg-opt">
               <input type="radio" name="availtab" checked={availTab === 'grid'} onChange={() => setAvailTab('grid')} />
@@ -105,168 +150,189 @@ export default function AvailabilityScreen() {
         </div>
       </div>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, marginBottom: 16, fontSize: 12.5 }}>
-        {legend.map((g) => (
-          <span key={g.label} style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-            <span style={{ width: 14, height: 14, borderRadius: 1, background: g.color, border: `1px solid ${g.border}` }} />
-            {g.label} <span style={{ color: 'color-mix(in srgb, var(--color-text) 50%, transparent)' }}>{g.n}</span>
+      {source === 'placeholder' && reason && (
+        <p
+          style={{
+            fontSize: 12.5,
+            color: MUTED,
+            margin: '0 0 14px',
+            padding: '9px 12px',
+            border: '1px solid var(--color-divider)',
+            background: 'color-mix(in srgb, var(--color-process-yellow) 12%, transparent)',
+          }}
+        >
+          Data contoh — {reason}.{' '}
+          <a href="/setup" style={{ color: 'inherit' }}>
+            Buka status layanan
+          </a>
+        </p>
+      )}
+
+      {/* Legenda: siteplan tidak bisa dibaca tanpa kunci warnanya. */}
+      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginBottom: 14, fontSize: 12.5 }}>
+        {STATUS_UNIT.map((s) => (
+          <span key={s} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span
+              style={{
+                width: 11,
+                height: 11,
+                background: statusUnitSolid(s),
+                border: s === 'Tidak dijual' ? '1px dashed var(--color-divider)' : 'none',
+              }}
+            />
+            {s}
+            <span style={{ color: FAINT }}>
+              {unitCluster.filter((u) => u.status === s).length}
+            </span>
           </span>
         ))}
       </div>
 
-      {availTab === 'grid' ? (
-        <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-          <div
-            style={{
-              position: 'relative',
-              flex: 1,
-              minWidth: 520,
-              aspectRatio: '16 / 10',
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-divider)',
-            }}
-          >
-            {/* Placeholder siteplan under a newsprint dot screen; the status
-                overlay sits on top of whatever drawing is dropped in. */}
-            <div style={{ position: 'absolute', inset: 0, opacity: 0.5 }} className="halftone">
-              <ImageSlot id="siteplan-a" placeholder="Letakkan gambar siteplan Cluster A di sini" />
+      {loading ? (
+        <p style={{ fontSize: 13.5, color: MUTED, padding: '24px 4px' }}>Memuat inventaris…</p>
+      ) : availTab === 'grid' ? (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 300px', gap: 24, alignItems: 'start' }}>
+          <div>
+            <div style={{ position: 'relative', border: '1px solid var(--color-divider)', padding: 14 }}>
+              <div style={{ position: 'absolute', inset: 14, opacity: 0.35, pointerEvents: 'none' }}>
+                <ImageSlot id={`siteplan-${clusterAktif.replace(/\s+/g, '-').toLowerCase()}`} placeholder={`Letakkan gambar siteplan ${clusterAktif}`} />
+              </div>
+              <div
+                style={{
+                  position: 'relative',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(8, 1fr)',
+                  gap: 6,
+                }}
+              >
+                {terlihat.map((u) => {
+                  const [isi, tinta] = statusUnitInk(u.status);
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => setPilih(u.id)}
+                      title={`${u.kode} · ${u.tipe} · ${u.status}`}
+                      style={{
+                        aspectRatio: '1',
+                        display: 'grid',
+                        placeItems: 'center',
+                        fontSize: 11,
+                        fontFamily: 'var(--font-heading)',
+                        cursor: 'pointer',
+                        background: isi,
+                        color: tinta,
+                        border:
+                          pilih === u.id
+                            ? '2px solid var(--color-accent-800)'
+                            : `1px solid ${statusUnitSolid(u.status) === 'transparent' ? 'var(--color-divider)' : statusUnitSolid(u.status)}`,
+                        borderRadius: 2,
+                      }}
+                    >
+                      {u.kode.split('-')[1]}
+                    </button>
+                  );
+                })}
+              </div>
+              {terlihat.length === 0 && (
+                <p style={{ position: 'relative', fontSize: 13, color: MUTED, textAlign: 'center', padding: 20 }}>
+                  Tidak ada kavling yang cocok dengan saringan ini.
+                </p>
+              )}
             </div>
-            <div
-              style={{
-                position: 'absolute',
-                inset: 0,
-                display: 'grid',
-                gridTemplateColumns: 'repeat(8, 1fr)',
-                gridAutoRows: '1fr',
-                gap: 6,
-                padding: 26,
-              }}
-            >
-              {KAV_STATUS.map((st, i) => {
-                const code = kavCode(i);
-                return (
-                  <button
-                    key={code}
-                    type="button"
-                    onClick={() => setKav(i)}
-                    title={code + ' · ' + st}
-                    className="hov-bright"
-                    style={{
-                      cursor: 'pointer',
-                      font: 'inherit',
-                      fontSize: 10,
-                      fontFamily: 'var(--font-heading)',
-                      fontWeight: 600,
-                      display: 'grid',
-                      placeItems: 'center',
-                      borderRadius: 1,
-                      background: st === 'Tidak dijual' ? 'transparent' : statusSolid(st),
-                      color:
-                        st === 'Booked'
-                          ? 'var(--color-neutral-900)'
-                          : st === 'Tidak dijual'
-                            ? 'color-mix(in srgb, var(--color-text) 45%, transparent)'
-                            : 'var(--color-bg)',
-                      border:
-                        st === 'Tidak dijual'
-                          ? '1px dashed color-mix(in srgb, var(--color-text) 40%, transparent)'
-                          : '0',
-                      outline: kav === i ? '2px solid var(--color-text)' : 'none',
-                      outlineOffset: 2,
-                    }}
-                  >
-                    {code}
-                  </button>
-                );
-              })}
-            </div>
+            <p style={{ fontSize: 12, color: FAINT, marginTop: 8 }}>
+              Menampilkan {terlihat.length} dari {unitCluster.length} kavling. Klik kavling untuk mengubah statusnya.
+            </p>
           </div>
 
-          <aside style={{ width: 290, flex: 'none' }}>
-            {detail ? (
-              <div className="card elev-md" style={{ gap: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                  <h4 style={{ margin: 0 }}>{detail.code}</h4>
-                  <span className="tag" style={{ marginLeft: 'auto', background: detail.bg, color: detail.fg }}>
-                    {detail.status}
-                  </span>
-                </div>
-                <div style={{ fontSize: 12.5, color: MUTED, marginTop: 2 }}>Cluster A · Tipe 45/90</div>
-                <div className="hr" style={{ margin: '14px 0' }} />
-                <table className="table" style={{ fontSize: 13 }}>
-                  <tbody>
-                    {detail.rows.map((r) => (
-                      <tr key={r.k}>
-                        <td style={{ color: MUTED }}>{r.k}</td>
-                        <td style={{ textAlign: 'right' }}>{r.v}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {detail.canBook && (
-                  <button type="button" onClick={() => setDialog(true)} className="btn btn-primary btn-block">
-                    Booking unit ini
-                  </button>
-                )}
-                {detail.taken && (
-                  <div
-                    style={{
-                      marginTop: 12,
-                      padding: '11px 12px',
-                      fontSize: 12.5,
-                      background: 'color-mix(in srgb, var(--color-process-yellow) 20%, transparent)',
-                    }}
-                  >
-                    Dalam proses oleh <b>{detail.owner}</b> · {detail.ownerMeta}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div style={{ padding: '28px 20px', textAlign: 'center', border: '1px dashed var(--color-divider)' }}>
-                <Icon name="ph-hand-tap" style={{ fontSize: 28, color: 'var(--color-accent)' }} />
-                <div style={{ fontFamily: 'var(--font-heading)', fontWeight: 600, fontSize: 15, marginTop: 10 }}>
-                  Pilih kavling
-                </div>
-                <p style={{ fontSize: 12.5, color: MUTED, marginTop: 6 }}>
-                  Ketuk kavling pada siteplan untuk melihat ringkasan unit dan tombol Booking.
+          <aside style={{ border: '1px solid var(--color-divider)', background: 'var(--color-surface)', padding: 16 }}>
+            {unitDipilih ? (
+              <>
+                <h4 style={{ margin: '0 0 4px', fontSize: 19 }}>{unitDipilih.kode}</h4>
+                <p style={{ fontSize: 12.5, color: MUTED, margin: '0 0 14px' }}>
+                  {unitDipilih.cluster} · Tipe {unitDipilih.tipe}
                 </p>
-              </div>
+                <dl style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '5px 12px', margin: '0 0 16px', fontSize: 13 }}>
+                  <dt style={{ color: MUTED }}>Harga</dt>
+                  <dd style={{ margin: 0 }}>{rupiah(unitDipilih.harga)}</dd>
+                  <dt style={{ color: MUTED }}>Status</dt>
+                  <dd style={{ margin: 0 }}>{unitDipilih.status}</dd>
+                </dl>
+
+                <label style={{ display: 'block', fontSize: 12.5, color: MUTED, marginBottom: 5 }}>
+                  Ubah status
+                </label>
+                <select
+                  value={unitDipilih.status}
+                  disabled={busy}
+                  onChange={(e) => void ubahStatus(unitDipilih.id, e.target.value)}
+                  className="input"
+                  style={{ fontSize: 13 }}
+                >
+                  {STATUS_UNIT.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ marginTop: 10, fontSize: 12.5 }}
+                  onClick={() => setPilih(null)}
+                >
+                  Tutup
+                </button>
+              </>
+            ) : (
+              <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>
+                Pilih satu kavling di siteplan untuk melihat detail dan mengubah statusnya.
+              </p>
             )}
           </aside>
         </div>
       ) : (
-        <table className="table" style={{ maxWidth: 900 }}>
+        <table className="table">
           <thead>
             <tr>
-              <th>Kode</th>
+              <th>Kavling</th>
+              <th>Cluster</th>
               <th>Tipe</th>
-              <th style={{ textAlign: 'right' }}>LT / LB</th>
-              <th>Posisi</th>
-              <th style={{ textAlign: 'right' }}>Harga jual</th>
+              <th style={{ textAlign: 'right' }}>Harga</th>
               <th>Status</th>
-              <th />
+              <th style={{ width: 170 }}>Ubah</th>
             </tr>
           </thead>
           <tbody>
-            {availRows.map((r) => (
-              <tr key={r.code}>
-                <td style={{ fontFamily: 'var(--font-heading)', fontWeight: 600 }}>{r.code}</td>
-                <td>{r.tipe}</td>
-                <td style={{ textAlign: 'right' }}>{r.luas}</td>
-                <td>{r.posisi}</td>
-                <td style={{ textAlign: 'right' }}>{r.sell}</td>
-                <td>
-                  <span className="tag" style={{ background: r.bg, color: r.fg }}>
-                    {r.status}
-                  </span>
-                </td>
-                <td style={{ textAlign: 'right' }}>
-                  <button type="button" onClick={r.onClick} className="btn btn-ghost" style={{ fontSize: 12.5 }}>
-                    {r.action}
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {terlihat.map((u) => {
+              const [isi, tinta] = statusUnitInk(u.status);
+              return (
+                <tr key={u.id}>
+                  <td style={{ fontFamily: 'var(--font-heading)', fontWeight: 600 }}>{u.kode}</td>
+                  <td style={{ fontSize: 13 }}>{u.cluster}</td>
+                  <td style={{ fontSize: 13 }}>{u.tipe}</td>
+                  <td style={{ textAlign: 'right', fontSize: 13 }}>{rupiah(u.harga)}</td>
+                  <td>
+                    <span className="tag" style={{ background: isi, color: tinta }}>
+                      {u.status}
+                    </span>
+                  </td>
+                  <td>
+                    <select
+                      value={u.status}
+                      disabled={busy}
+                      onChange={(e) => void ubahStatus(u.id, e.target.value)}
+                      className="input"
+                      style={{ fontSize: 12.5, minHeight: 'auto', padding: '4px 6px' }}
+                      aria-label={`Status ${u.kode}`}
+                    >
+                      {STATUS_UNIT.map((s) => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </select>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}

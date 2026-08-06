@@ -1,99 +1,190 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import { useApp } from '@/lib/app-state';
-import { KAV_STATUS, kavCode, statusInk } from '@/lib/data';
+import { useInventory } from '@/lib/use-inventory';
+import { rupiah } from '@/lib/customer';
+import { toCsv, unduhCsv } from '@/lib/csv';
 import Icon from '@/components/Icon';
 
-/** Master data unit — price changes are recorded in the audit trail (PRD §6). */
+const MUTED = 'color-mix(in srgb, var(--color-text) 55%, transparent)';
+const FAINT = 'color-mix(in srgb, var(--color-text) 40%, transparent)';
+
+/**
+ * Unit — daftar tipe rumah beserta harga acuannya.
+ *
+ * Mengubah harga tipe hanya menurun ke kavling yang **belum** dibeli. Menulis
+ * ulang harga unit yang sudah booked atau terjual berarti mengubah nilai
+ * transaksi yang sudah disepakati, dan itu bukan wewenang layar inventaris.
+ */
 export default function UnitScreen() {
   const { flash } = useApp();
+  const { tipe, units, source, reason, loading, simpan } = useInventory();
+  const [ubah, setUbah] = useState<string | null>(null);
+  const [hargaBaru, setHargaBaru] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const units = KAV_STATUS.slice(0, 9).map((st, i) => {
-    const [bg, fg] = statusInk(st);
-    return {
-      code: kavCode(i),
-      blok: 'A / ' + String(i + 1).padStart(2, '0'),
-      cluster: 'Cluster A',
-      tipe: '45/90',
-      luas: '90 / 45',
-      posisi: i % 7 === 0 ? 'Hook' : 'Standar',
-      base: 'Rp 790 jt',
-      sell: 'Rp 812 jt',
-      status: st,
-      bg,
-      fg,
-    };
-  });
+  const readOnly = source !== 'neon';
+
+  const ringkas = useMemo(() => {
+    const peta = new Map<string, { total: number; tersedia: number; terjual: number }>();
+    for (const u of units) {
+      const r = peta.get(u.tipe) ?? { total: 0, tersedia: 0, terjual: 0 };
+      r.total++;
+      if (u.status === 'Tersedia') r.tersedia++;
+      if (u.status === 'Terjual') r.terjual++;
+      peta.set(u.tipe, r);
+    }
+    return peta;
+  }, [units]);
+
+  async function simpanHarga(nama: string) {
+    const harga = Number(hargaBaru.replace(/[^\d]/g, ''));
+    if (!harga) {
+      flash('Isi dulu harga barunya.');
+      return;
+    }
+    if (readOnly) {
+      flash('Data contoh — sambungkan database untuk mengubah harga.');
+      return;
+    }
+    setBusy(true);
+    const galat = await simpan({ tipe: nama, harga });
+    setBusy(false);
+    if (galat) {
+      flash(galat);
+      return;
+    }
+    flash(`Harga tipe ${nama} diubah — kavling yang sudah dibeli tidak ikut berubah`);
+    setUbah(null);
+    setHargaBaru('');
+  }
+
+  function eksporUnit() {
+    const isi = toCsv(
+      ['Kavling', 'Cluster', 'Tipe', 'Harga', 'Status'],
+      units.map((u) => [u.kode, u.cluster, u.tipe, u.harga, u.status]),
+    );
+    unduhCsv(`units-${new Date().toISOString().slice(0, 10)}.csv`, isi);
+    flash(`${units.length} kavling diekspor ke CSV`);
+  }
 
   return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-        <button type="button" onClick={() => flash('Form unit baru')} className="btn btn-primary">
-          <Icon name="ph-plus" />
-          Tambah unit
+    <div style={{ maxWidth: 900 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
+        <div style={{ fontSize: 13.5, color: MUTED }}>
+          Harga acuan per tipe. Perubahan hanya menurun ke kavling yang belum dibeli.
+        </div>
+        <button type="button" onClick={eksporUnit} className="btn btn-secondary" style={{ marginLeft: 'auto' }}>
+          <Icon name="ph-download-simple" />
+          Ekspor kavling
         </button>
-        <button type="button" onClick={() => flash('Impor massal unit via Excel')} className="btn btn-secondary">
-          <Icon name="ph-upload-simple" />
-          Impor massal
-        </button>
-        <button
-          type="button"
-          onClick={() => flash('Ubah harga massal per tipe — tercatat di audit trail')}
-          className="btn btn-secondary"
-        >
-          <Icon name="ph-tag" />
-          Ubah harga massal
-        </button>
-        <span style={{ marginLeft: 'auto', fontSize: 12.5, color: 'color-mix(in srgb, var(--color-text) 55%, transparent)' }}>
-          Master data · perubahan harga tercatat di audit trail
+        <span style={{ fontSize: 12.5, color: MUTED }}>
+          {source === 'neon' ? `${units.length} kavling · dari Neon` : 'data contoh'}
         </span>
       </div>
 
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Kode</th>
-            <th>Blok / No.</th>
-            <th>Cluster</th>
-            <th>Tipe</th>
-            <th style={{ textAlign: 'right' }}>LT / LB</th>
-            <th>Posisi</th>
-            <th style={{ textAlign: 'right' }}>Harga dasar</th>
-            <th style={{ textAlign: 'right' }}>Harga jual</th>
-            <th>Status</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {units.map((u) => (
-            <tr key={u.code}>
-              <td style={{ fontFamily: 'var(--font-heading)', fontWeight: 600 }}>{u.code}</td>
-              <td>{u.blok}</td>
-              <td>{u.cluster}</td>
-              <td>{u.tipe}</td>
-              <td style={{ textAlign: 'right' }}>{u.luas}</td>
-              <td>{u.posisi}</td>
-              <td style={{ textAlign: 'right' }}>{u.base}</td>
-              <td style={{ textAlign: 'right' }}>{u.sell}</td>
-              <td>
-                <span className="tag" style={{ background: u.bg, color: u.fg }}>
-                  {u.status}
-                </span>
-              </td>
-              <td style={{ textAlign: 'right' }}>
-                <button
-                  type="button"
-                  onClick={() => flash('Perubahan harga akan tercatat di audit trail')}
-                  className="btn btn-ghost"
-                  style={{ fontSize: 12.5 }}
-                >
-                  Ubah
-                </button>
-              </td>
+      {source === 'placeholder' && reason && (
+        <p
+          style={{
+            fontSize: 12.5,
+            color: MUTED,
+            margin: '0 0 16px',
+            padding: '9px 12px',
+            border: '1px solid var(--color-divider)',
+            background: 'color-mix(in srgb, var(--color-process-yellow) 12%, transparent)',
+          }}
+        >
+          Data contoh — {reason}.{' '}
+          <a href="/setup" style={{ color: 'inherit' }}>
+            Buka status layanan
+          </a>
+        </p>
+      )}
+
+      {loading ? (
+        <p style={{ fontSize: 13.5, color: MUTED }}>Memuat tipe unit…</p>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Tipe</th>
+              <th style={{ textAlign: 'right' }}>Luas tanah</th>
+              <th style={{ textAlign: 'right' }}>Luas bangunan</th>
+              <th style={{ textAlign: 'right' }}>Harga acuan</th>
+              <th style={{ textAlign: 'center' }}>Kavling</th>
+              <th style={{ textAlign: 'center' }}>Tersedia</th>
+              <th style={{ width: 210 }} />
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {tipe.map((t) => {
+              const r = ringkas.get(t.nama) ?? { total: 0, tersedia: 0, terjual: 0 };
+              const sedangUbah = ubah === t.nama;
+              return (
+                <tr key={t.id}>
+                  <td style={{ fontFamily: 'var(--font-heading)', fontWeight: 600 }}>{t.nama}</td>
+                  <td style={{ textAlign: 'right', fontSize: 13 }}>{t.luasTanah} m²</td>
+                  <td style={{ textAlign: 'right', fontSize: 13 }}>{t.luasBangunan} m²</td>
+                  <td style={{ textAlign: 'right', fontSize: 13 }}>{rupiah(t.harga)}</td>
+                  <td style={{ textAlign: 'center', fontSize: 13 }}>
+                    {r.total}
+                    <div style={{ fontSize: 11, color: FAINT }}>{r.terjual} terjual</div>
+                  </td>
+                  <td style={{ textAlign: 'center' }}>
+                    <span className={`tag ${r.tersedia > 0 ? 'tag-accent' : 'tag-neutral'}`}>{r.tersedia}</span>
+                  </td>
+                  <td>
+                    {sedangUbah ? (
+                      <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input
+                          className="input"
+                          inputMode="numeric"
+                          autoFocus
+                          placeholder={String(t.harga)}
+                          value={hargaBaru}
+                          onChange={(e) => setHargaBaru(e.target.value)}
+                          style={{ fontSize: 12.5, minHeight: 'auto', padding: '4px 6px' }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ fontSize: 12 }}
+                          disabled={busy}
+                          onClick={() => void simpanHarga(t.nama)}
+                        >
+                          Simpan
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          style={{ fontSize: 12 }}
+                          onClick={() => setUbah(null)}
+                        >
+                          Batal
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ fontSize: 12.5 }}
+                        onClick={() => {
+                          setUbah(t.nama);
+                          setHargaBaru(String(t.harga));
+                        }}
+                      >
+                        <Icon name="ph-pencil-simple" />
+                        Ubah harga
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }

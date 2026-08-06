@@ -133,7 +133,7 @@ export default function SetupScreen() {
       const d = (await r.json()) as {
         ok?: boolean;
         error?: string;
-        seeded?: { leads: Seeded; customers: Seeded };
+        seeded?: { leads: Seeded; customers: Seeded; inventaris: Seeded; operasional: Seeded };
         leadCount?: number;
         customerCount?: number;
       };
@@ -148,13 +148,13 @@ export default function SetupScreen() {
         // Lead dan customer bisa berbeda nasib: deployment yang sudah pernah
         // di-seed sebelum tabel customer ada akan melewati lead tapi mengisi
         // customer, jadi keduanya dilaporkan terpisah.
+        const lapor = (s: Seeded | undefined, nama: string, sudahAda: number) =>
+          s?.skipped ? `${sudahAda} ${nama} sudah ada` : `${s?.inserted ?? 0} ${nama} diisi`;
         const bagian = [
-          d.seeded?.leads.skipped
-            ? `${d.leadCount ?? 0} lead sudah ada`
-            : `${d.seeded?.leads.inserted ?? 0} lead contoh diisi`,
-          d.seeded?.customers.skipped
-            ? `${d.customerCount ?? 0} customer sudah ada`
-            : `${d.seeded?.customers.inserted ?? 0} customer contoh diisi`,
+          lapor(d.seeded?.leads, 'lead', d.leadCount ?? 0),
+          lapor(d.seeded?.customers, 'customer', d.customerCount ?? 0),
+          lapor(d.seeded?.inventaris, 'kavling', 0),
+          lapor(d.seeded?.operasional, 'pengguna', 0),
         ];
         setResult(`Tabel siap. ${bagian.join(' · ')}. Tidak ada data yang ditimpa.`);
       }

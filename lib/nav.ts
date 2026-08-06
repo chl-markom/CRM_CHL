@@ -124,7 +124,31 @@ export const TITLES: Record<string, [string, string]> = {
   // Modulnya tetap bertanda F2 di sidebar — Documents, Payments, dan
   // Communication belum digambar. Layar Database dikerjakan lebih dulu karena
   // ia yang menyimpan datanya.
+  '/leads/scoring': ['Leads', 'Lead Scoring'],
+  '/sales/appointment': ['Sales', 'Appointment'],
+  '/sales/activities': ['Sales', 'Activities'],
+  '/sales/tasks': ['Sales', 'Tasks'],
+  '/transaction/booking': ['Transaction', 'Booking'],
+  '/transaction/spk': ['Transaction', 'SPK'],
+  '/transaction/kpr': ['Transaction', 'KPR'],
+  '/transaction/akad': ['Transaction', 'Akad'],
+  '/transaction/handover': ['Transaction', 'Handover'],
   '/customer/database': ['Customer', 'Database'],
+  '/customer/documents': ['Customer', 'Documents'],
+  '/customer/payments': ['Customer', 'Payments'],
+  '/customer/communication': ['Customer', 'Communication'],
+  '/marketing/campaign': ['Marketing', 'Campaign'],
+  '/marketing/lead-source': ['Marketing', 'Lead Source'],
+  '/marketing/attribution': ['Marketing', 'Attribution'],
+  '/marketing/performance': ['Marketing', 'Performance'],
+  '/analytics/funnel': ['Analytics', 'Funnel'],
+  '/analytics/sales-report': ['Analytics', 'Sales Report'],
+  '/analytics/revenue': ['Analytics', 'Revenue'],
+  '/analytics/forecast': ['Analytics', 'Forecast'],
+  '/automation': ['Automation', 'Aturan otomatis'],
+  '/notifications': ['Notifications', 'Yang perlu ditindaklanjuti'],
+  '/users': ['User Management', 'Pengguna & peran'],
+  '/settings': ['Settings', 'Pengaturan aplikasi'],
   // Layar operasional, di luar dua belas menu yang dikunci PRD §4 — sengaja
   // tidak dipasang di sidebar, dicapai lewat URL atau tautan di layar catatan.
   '/setup': ['Operasional', 'Status layanan'],

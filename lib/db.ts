@@ -13,8 +13,9 @@
 
 import { neon } from '@neondatabase/serverless';
 import { databaseUrl } from './env';
-import { CUSTOMERS, LEADS, type Lead } from './data';
+import { CLUSTERS, CUSTOMERS, KAV_STATUS, LEADS, SALES_NAMES, UNIT_TYPES, type Lead } from './data';
 import type { Customer, DokumenMap } from './customer';
+import type { Cluster, TipeUnit, Unit } from './inventory';
 
 export class DatabaseNotConfiguredError extends Error {
   constructor() {
@@ -128,6 +129,102 @@ const SCHEMA: string[] = [
    )`,
   `CREATE INDEX IF NOT EXISTS activities_lead_idx ON activities (lead_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS activities_customer_idx ON activities (customer_id, created_at DESC)`,
+  // — inventaris —
+  // Jumlah tersedia/booked/terjual sengaja TIDAK disimpan di cluster: angka itu
+  // dihitung dari `units`, dan menyimpannya dua kali berarti menunggu keduanya
+  // berbeda.
+  `CREATE TABLE IF NOT EXISTS clusters (
+     id           SERIAL PRIMARY KEY,
+     nama         TEXT NOT NULL UNIQUE,
+     lokasi       TEXT NOT NULL DEFAULT '',
+     luas         TEXT NOT NULL DEFAULT '',
+     harga_min    BIGINT NOT NULL DEFAULT 0,
+     harga_max    BIGINT NOT NULL DEFAULT 0,
+     status       TEXT NOT NULL DEFAULT 'Aktif',
+     slot_gambar  TEXT NOT NULL DEFAULT '',
+     urutan       INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE TABLE IF NOT EXISTS unit_types (
+     id              SERIAL PRIMARY KEY,
+     nama            TEXT NOT NULL UNIQUE,
+     luas_tanah      INTEGER NOT NULL DEFAULT 0,
+     luas_bangunan   INTEGER NOT NULL DEFAULT 0,
+     harga           BIGINT NOT NULL DEFAULT 0,
+     urutan          INTEGER NOT NULL DEFAULT 0
+   )`,
+  // Unit menyimpan harganya sendiri, bukan mewarisi dari tipe: harga per
+  // kavling berbeda menurut posisi (hook, sudut, hadap taman), dan menurunkan
+  // semuanya dari tipe akan menghapus perbedaan yang justru dijual.
+  `CREATE TABLE IF NOT EXISTS units (
+     id          SERIAL PRIMARY KEY,
+     kode        TEXT NOT NULL UNIQUE,
+     cluster     TEXT NOT NULL DEFAULT '',
+     tipe        TEXT NOT NULL DEFAULT '',
+     harga       BIGINT NOT NULL DEFAULT 0,
+     status      TEXT NOT NULL DEFAULT 'Tersedia',
+     customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
+     urutan      INTEGER NOT NULL DEFAULT 0,
+     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS units_cluster_idx ON units (cluster, urutan)`,
+  `CREATE INDEX IF NOT EXISTS units_status_idx ON units (status)`,
+  // — operasional —
+  // Tugas dan janji temu satu tabel, dibedakan `jenis`: keduanya punya kolom
+  // yang sama persis (judul, jatuh tempo, pemilik, selesai). Memisahkannya
+  // berarti dua tabel kembar yang harus diubah bersamaan setiap kali.
+  `CREATE TABLE IF NOT EXISTS tasks (
+     id          SERIAL PRIMARY KEY,
+     jenis       TEXT NOT NULL DEFAULT 'Tugas',
+     judul       TEXT NOT NULL,
+     catatan     TEXT NOT NULL DEFAULT '',
+     jatuh_tempo DATE,
+     waktu       TEXT NOT NULL DEFAULT '',
+     lokasi      TEXT NOT NULL DEFAULT '',
+     pemilik     TEXT NOT NULL DEFAULT '—',
+     prioritas   TEXT NOT NULL DEFAULT 'Normal',
+     selesai     BOOLEAN NOT NULL DEFAULT FALSE,
+     lead_id     INTEGER REFERENCES leads(id) ON DELETE SET NULL,
+     customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
+     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS tasks_jenis_idx ON tasks (jenis, jatuh_tempo)`,
+  `CREATE TABLE IF NOT EXISTS users (
+     id         SERIAL PRIMARY KEY,
+     nama       TEXT NOT NULL,
+     email      TEXT NOT NULL UNIQUE,
+     peran      TEXT NOT NULL DEFAULT 'Sales Executive',
+     tim        TEXT NOT NULL DEFAULT '',
+     telepon    TEXT NOT NULL DEFAULT '',
+     aktif      BOOLEAN NOT NULL DEFAULT TRUE,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  // Pengaturan sebagai pasangan kunci–nilai, bukan satu baris berkolom banyak:
+  // menambah pengaturan baru tidak boleh butuh migrasi skema.
+  `CREATE TABLE IF NOT EXISTS settings (
+     kunci      TEXT PRIMARY KEY,
+     nilai      TEXT NOT NULL DEFAULT '',
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE TABLE IF NOT EXISTS campaigns (
+     id         SERIAL PRIMARY KEY,
+     nama       TEXT NOT NULL,
+     kanal      TEXT NOT NULL DEFAULT '',
+     mulai      DATE,
+     selesai    DATE,
+     anggaran   BIGINT NOT NULL DEFAULT 0,
+     status     TEXT NOT NULL DEFAULT 'Berjalan',
+     catatan    TEXT NOT NULL DEFAULT '',
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE TABLE IF NOT EXISTS automations (
+     id         SERIAL PRIMARY KEY,
+     nama       TEXT NOT NULL,
+     pemicu     TEXT NOT NULL DEFAULT '',
+     tindakan   TEXT NOT NULL DEFAULT '',
+     aktif      BOOLEAN NOT NULL DEFAULT FALSE,
+     catatan    TEXT NOT NULL DEFAULT '',
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
   // Gambar yang diunggah ke Blob: satu baris per slot (siteplan, foto cluster).
   `CREATE TABLE IF NOT EXISTS assets (
      slot        TEXT PRIMARY KEY,
@@ -153,8 +250,104 @@ export async function migrate(): Promise<void> {
 export async function seed(): Promise<{
   leads: { inserted: number; skipped: boolean };
   customers: { inserted: number; skipped: boolean };
+  inventaris: { inserted: number; skipped: boolean };
+  operasional: { inserted: number; skipped: boolean };
 }> {
-  return { leads: await seedLeads(), customers: await seedCustomers() };
+  return {
+    leads: await seedLeads(),
+    customers: await seedCustomers(),
+    inventaris: await seedInventaris(),
+    operasional: await seedOperasional(),
+  };
+}
+
+/**
+ * Mengisi daftar pengguna dari nama sales yang sudah dipakai di seluruh
+ * aplikasi, supaya layar User Management tidak kosong sementara nama-nama itu
+ * sudah muncul di mana-mana.
+ */
+async function seedOperasional(): Promise<{ inserted: number; skipped: boolean }> {
+  const sql = sqlClient();
+  const [{ count }] = (await sql.query('SELECT COUNT(*)::int AS count FROM users')) as {
+    count: number;
+  }[];
+  if (count > 0) return { inserted: 0, skipped: true };
+
+  const orang = [
+    ['Supervisor', 'supervisor@rumahcrm.id', 'Sales Supervisor', 'Tim 1'],
+    ...SALES_NAMES.map((n) => [
+      n,
+      `${n.toLowerCase().replace(/\s+/g, '.')}@rumahcrm.id`,
+      'Sales Executive',
+      'Tim 1',
+    ]),
+    ['Admin Penjualan', 'admin@rumahcrm.id', 'Admin', 'Back office'],
+  ];
+  for (const [nama, email, peran, tim] of orang) {
+    await sql.query(
+      `INSERT INTO users (nama, email, peran, tim) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (email) DO NOTHING`,
+      [nama, email, peran, tim],
+    );
+  }
+  return { inserted: orang.length, skipped: false };
+}
+
+/**
+ * Mengisi cluster, tipe unit, dan kavling dari data placeholder Fase 1.
+ *
+ * Kode kavling dibangkitkan per cluster (A-01…A-40) supaya siteplan punya
+ * sesuatu yang nyata untuk digambar. Status 40 kavling Cluster A disalin dari
+ * `KAV_STATUS`; cluster lain diberi pola yang wajar.
+ */
+async function seedInventaris(): Promise<{ inserted: number; skipped: boolean }> {
+  const sql = sqlClient();
+  const [{ count }] = (await sql.query('SELECT COUNT(*)::int AS count FROM units')) as {
+    count: number;
+  }[];
+  if (count > 0) return { inserted: 0, skipped: true };
+
+  for (const [i, c] of CLUSTERS.entries()) {
+    await sql.query(
+      `INSERT INTO clusters (nama, lokasi, luas, harga_min, harga_max, status, slot_gambar, urutan)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (nama) DO NOTHING`,
+      [c.name, c.loc.split(' · ')[0], c.loc.split(' · ')[1] ?? '', c.hargaMin, c.hargaMax, c.status, c.slotId, i],
+    );
+  }
+  for (const [i, t] of UNIT_TYPES.entries()) {
+    await sql.query(
+      `INSERT INTO unit_types (nama, luas_tanah, luas_bangunan, harga, urutan)
+       VALUES ($1,$2,$3,$4,$5) ON CONFLICT (nama) DO NOTHING`,
+      [t.name, parseInt(t.lt), parseInt(t.lb), t.hargaAngka, i],
+    );
+  }
+
+  // Satu pernyataan untuk seluruh kavling. Neon bicara lewat HTTP, jadi seratus
+  // INSERT terpisah berarti seratus perjalanan pulang-pergi — cukup untuk
+  // membuat tombol "Siapkan database" tampak menggantung.
+  const nilai: unknown[] = [];
+  const potong: string[] = [];
+  for (const c of CLUSTERS) {
+    const huruf = c.name.replace('Cluster ', '');
+    for (let i = 0; i < c.jumlahUnit; i++) {
+      const tipe = UNIT_TYPES[i % UNIT_TYPES.length];
+      // Cluster A memakai status sungguhan dari siteplan prototipe; cluster
+      // lain diberi pola berulang yang masih masuk akal.
+      const status =
+        huruf === 'A' && i < KAV_STATUS.length
+          ? KAV_STATUS[i]
+          : (['Tersedia', 'Tersedia', 'Booked', 'Terjual', 'Tersedia', 'Hold'] as const)[i % 6];
+      const n = nilai.length;
+      potong.push(`($${n + 1},$${n + 2},$${n + 3},$${n + 4},$${n + 5},$${n + 6})`);
+      nilai.push(`${huruf}-${String(i + 1).padStart(2, '0')}`, c.name, tipe.name, tipe.hargaAngka, status, i);
+    }
+  }
+  await sql.query(
+    `INSERT INTO units (kode, cluster, tipe, harga, status, urutan)
+     VALUES ${potong.join(', ')} ON CONFLICT (kode) DO NOTHING`,
+    nilai,
+  );
+  return { inserted: potong.length, skipped: false };
 }
 
 async function seedLeads(): Promise<{ inserted: number; skipped: boolean }> {
@@ -583,6 +776,117 @@ export async function updateCustomer(id: number, patch: CustomerPatch): Promise<
     values,
   )) as CustomerDbRow[];
   return rows[0] ? toCustomer(rows[0]) : null;
+}
+
+/* — inventaris — */
+
+const num2 = (v: unknown): number => (v == null ? 0 : Number(v));
+
+export async function listClusters(): Promise<Cluster[]> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT id, nama, lokasi, luas, harga_min, harga_max, status, slot_gambar, urutan
+       FROM clusters ORDER BY urutan ASC, nama ASC`,
+  )) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: r.id as number,
+    nama: r.nama as string,
+    lokasi: r.lokasi as string,
+    luas: r.luas as string,
+    hargaMin: num2(r.harga_min),
+    hargaMax: num2(r.harga_max),
+    status: r.status as string,
+    slotGambar: r.slot_gambar as string,
+    urutan: num2(r.urutan),
+  }));
+}
+
+export async function listUnitTypes(): Promise<TipeUnit[]> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT id, nama, luas_tanah, luas_bangunan, harga, urutan
+       FROM unit_types ORDER BY urutan ASC, nama ASC`,
+  )) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: r.id as number,
+    nama: r.nama as string,
+    luasTanah: num2(r.luas_tanah),
+    luasBangunan: num2(r.luas_bangunan),
+    harga: num2(r.harga),
+    urutan: num2(r.urutan),
+  }));
+}
+
+export async function listUnits(limit = 2000): Promise<Unit[]> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT id, kode, cluster, tipe, harga, status, customer_id, urutan
+       FROM units ORDER BY cluster ASC, urutan ASC, kode ASC LIMIT $1`,
+    [Math.min(Math.max(limit, 1), 5000)],
+  )) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: r.id as number,
+    kode: r.kode as string,
+    cluster: r.cluster as string,
+    tipe: r.tipe as string,
+    harga: num2(r.harga),
+    status: r.status as string,
+    customerId: (r.customer_id as number | null) ?? null,
+    urutan: num2(r.urutan),
+  }));
+}
+
+export async function updateUnit(
+  id: number,
+  patch: { status?: string; harga?: number },
+): Promise<Unit | null> {
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  if (patch.status != null) {
+    values.push(patch.status);
+    sets.push(`status = $${values.length}`);
+  }
+  if (patch.harga != null) {
+    values.push(patch.harga);
+    sets.push(`harga = $${values.length}`);
+  }
+  if (sets.length === 0) return null;
+  values.push(id);
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `UPDATE units SET ${sets.join(', ')}, updated_at = NOW()
+      WHERE id = $${values.length}
+      RETURNING id, kode, cluster, tipe, harga, status, customer_id, urutan`,
+    values,
+  )) as Record<string, unknown>[];
+  const r = rows[0];
+  return r
+    ? {
+        id: r.id as number,
+        kode: r.kode as string,
+        cluster: r.cluster as string,
+        tipe: r.tipe as string,
+        harga: num2(r.harga),
+        status: r.status as string,
+        customerId: (r.customer_id as number | null) ?? null,
+        urutan: num2(r.urutan),
+      }
+    : null;
+}
+
+/** Perubahan harga massal per tipe — dipakai layar Unit. */
+export async function bulkUpdateHargaTipe(tipe: string, harga: number): Promise<number> {
+  const sql = sqlClient();
+  await sql.query('UPDATE unit_types SET harga = $1 WHERE nama = $2', [harga, tipe]);
+  // Hanya unit yang belum terjual/booked yang ikut berubah: mengubah harga unit
+  // yang sudah dibeli akan menulis ulang nilai transaksi yang sudah disepakati.
+  const rows = (await sql.query(
+    `UPDATE units SET harga = $1, updated_at = NOW()
+      WHERE tipe = $2 AND status IN ('Tersedia', 'Hold', 'Tidak dijual')
+      RETURNING id`,
+    [harga, tipe],
+  )) as { id: number }[];
+  return rows.length;
 }
 
 /* — aset gambar — */

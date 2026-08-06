@@ -281,16 +281,16 @@ export const FU_GROUPS = [
 /* — inventory — */
 
 export const CLUSTERS = [
-  { name: 'Cluster A', loc: 'Sektor 1 · 4,2 ha', price: 'Rp 780 jt – 1,1 M', status: 'Aktif', tagClass: 'tag-accent', sold: '52', booked: '9', free: '19', wSold: '65%', wBooked: '11%', wFree: '24%', slotId: 'cluster-a', slotHint: 'Foto / render Cluster A' },
-  { name: 'Cluster B', loc: 'Sektor 2 · 2,8 ha', price: 'Rp 600 jt – 720 jt', status: 'Soft launch', tagClass: 'tag-accent-2', sold: '18', booked: '6', free: '36', wSold: '30%', wBooked: '10%', wFree: '60%', slotId: 'cluster-b', slotHint: 'Foto / render Cluster B' },
-  { name: 'Cluster C', loc: 'Sektor 4 · 5,1 ha', price: 'Rp 1,05 M – 1,4 M', status: 'Aktif', tagClass: 'tag-accent', sold: '71', booked: '4', free: '25', wSold: '71%', wBooked: '4%', wFree: '25%', slotId: 'cluster-c', slotHint: 'Foto / render Cluster C' },
+  { name: 'Cluster A', loc: 'Sektor 1 · 4,2 ha', price: 'Rp 780 jt – 1,1 M', status: 'Aktif', tagClass: 'tag-accent', sold: '52', booked: '9', free: '19', wSold: '65%', wBooked: '11%', wFree: '24%', slotId: 'cluster-a', slotHint: 'Foto / render Cluster A', hargaMin: 780_000_000, hargaMax: 1_100_000_000, jumlahUnit: 40 },
+  { name: 'Cluster B', loc: 'Sektor 2 · 2,8 ha', price: 'Rp 600 jt – 720 jt', status: 'Soft launch', tagClass: 'tag-accent-2', sold: '18', booked: '6', free: '36', wSold: '30%', wBooked: '10%', wFree: '60%', slotId: 'cluster-b', slotHint: 'Foto / render Cluster B', hargaMin: 600_000_000, hargaMax: 720_000_000, jumlahUnit: 30 },
+  { name: 'Cluster C', loc: 'Sektor 4 · 5,1 ha', price: 'Rp 1,05 M – 1,4 M', status: 'Aktif', tagClass: 'tag-accent', sold: '71', booked: '4', free: '25', wSold: '71%', wBooked: '4%', wFree: '25%', slotId: 'cluster-c', slotHint: 'Foto / render Cluster C', hargaMin: 1_050_000_000, hargaMax: 1_400_000_000, jumlahUnit: 24 },
 ];
 
 export const UNIT_TYPES = [
-  { name: '36/72', lt: '72 m²', lb: '36 m²', price: 'Rp 620 jt', n: '64', free: '12' },
-  { name: '45/90', lt: '90 m²', lb: '45 m²', price: 'Rp 790 jt', n: '88', free: '19' },
-  { name: '60/120', lt: '120 m²', lb: '60 m²', price: 'Rp 1,05 M', n: '62', free: '5' },
-  { name: '75/150', lt: '150 m²', lb: '75 m²', price: 'Rp 1,38 M', n: '26', free: '2' },
+  { name: '36/72', lt: '72 m²', lb: '36 m²', price: 'Rp 620 jt', n: '64', free: '12', hargaAngka: 620_000_000 },
+  { name: '45/90', lt: '90 m²', lb: '45 m²', price: 'Rp 790 jt', n: '88', free: '19', hargaAngka: 790_000_000 },
+  { name: '60/120', lt: '120 m²', lb: '60 m²', price: 'Rp 1,05 M', n: '62', free: '5', hargaAngka: 1_050_000_000 },
+  { name: '75/150', lt: '150 m²', lb: '75 m²', price: 'Rp 1,38 M', n: '26', free: '2', hargaAngka: 1_380_000_000 },
 ];
 
 /** Status of the 40 kavling on the Cluster A siteplan, in grid order. */

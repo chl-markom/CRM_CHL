@@ -98,10 +98,52 @@ Assignment, Follow Up, dan panel detail memandang kumpulan yang sama; kalau
 masing-masing mengambil sendiri, satu layar bisa menampilkan tahap yang sudah
 usang sementara layar sebelah sudah memperbaruinya.
 
-**Yang masih berupa peraga.** Layar Inventory (Cluster, Unit, Availability)
-belum punya tabel sendiri — tombolnya masih toast, karena unit dan kavling perlu
-model data tersendiri. Layar `/mobile` adalah pajangan tiga layar HP, dan
+**Yang masih berupa peraga.** Layar `/mobile` adalah pajangan tiga layar HP, dan
 `/states` memang contoh pola Empty/Loading/Error; keduanya sengaja tetap peraga.
+
+## Seluruh 33 menu
+
+Setiap rute di sidebar kini punya layarnya sendiri — tidak ada lagi "Layar ini
+belum digambar". Sebagian besar tidak memerlukan tabel baru: mereka sudut
+pandang lain atas lead, customer, dan aktivitas yang sudah tersimpan.
+
+| Butuh tabel baru | Turunan dari data yang sudah ada |
+| --- | --- |
+| Inventory (`clusters`, `unit_types`, `units`) | Transaction ×5 — `customers` disaring menurut tahap |
+| Tasks & Appointment (`tasks`) | Analytics ×4 — funnel, laporan sales, revenue, forecast |
+| User Management (`users`) | Customer Documents & Payments — dari `customers` |
+| Settings (`settings`) | Customer Communication & Sales Activities — dari `activities` |
+| Campaign (`campaigns`) | Marketing ×3 — dari `leads.sumber` |
+| Automation (`automations`) | Lead Scoring, Notifications |
+
+**Inventaris tidak menyimpan angka ringkasan.** Jumlah tersedia/booked/terjual
+dihitung dari `units` setiap kali dibutuhkan. Menyimpannya juga di baris cluster
+berarti menunggu keduanya berbeda, dan yang salah biasanya yang ditampilkan.
+
+**Unit menyimpan harganya sendiri**, tidak mewarisi dari tipe: harga per kavling
+berbeda menurut posisi (hook, sudut, hadap taman). Mengubah harga tipe secara
+massal hanya menurun ke kavling yang **belum dibeli** — menulis ulang harga unit
+yang sudah booked atau terjual berarti mengubah nilai transaksi yang sudah
+disepakati.
+
+**Tugas dan janji temu satu tabel**, dibedakan kolom `jenis`. Kolomnya identik;
+memisahkannya berarti dua tabel kembar yang harus diubah bersamaan.
+
+**Pengaturan sebagai pasangan kunci–nilai**, bukan satu baris berkolom banyak —
+menambah pengaturan baru tidak boleh butuh migrasi skema. Daftar pengaturan yang
+dikenali ditulis di layar, bukan di database: pengaturan tanpa layar yang
+membacanya hanya melahirkan baris yatim.
+
+**Lima tabel kecil berbagi satu endpoint** (`/api/ops?tabel=…`). Semuanya
+berbentuk sama — daftar baris sederhana tanpa relasi rumit — dan lima berkas
+route yang isinya identik hanya menggandakan tempat yang harus diperbaiki saat
+validasinya berubah. Kolom yang boleh ditulis dibatasi daftar putih per tabel.
+
+**Dua hal yang tercatat tapi belum berjalan sendiri**, dan disebutkan
+terang-terangan di layarnya masing-masing: aturan **Automation** tersimpan dan
+bisa dinyalakan tetapi belum ada penjadwal yang menjalankannya, dan **peran
+pengguna** masih catatan karena aplikasi ini belum punya autentikasi. Menampilkan
+keduanya seolah-olah sudah aktif akan menyesatkan.
 
 ## Analisis lead dengan AI
 
