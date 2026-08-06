@@ -63,6 +63,31 @@ atau sedang tidak menjawab.
 | `POST /api/leads` | Menambah lead. Nomor HP ganda → `409` (deteksi duplikat PRD §5.1, ditegakkan lewat indeks unik). |
 | `POST /api/upload` | Multipart ke Vercel Blob. Hanya tipe gambar, maksimum 8 MB. URL-nya dicatat di tabel `assets` — pencatatan itu *best effort*, unggahan yang berhasil tidak dibatalkan hanya karena database sedang mati. |
 | `GET /api/assets` | Peta slot → URL, untuk memulihkan gambar yang pernah diunggah. |
+| `POST /api/leads/analyze` | Analisis lead dengan OpenAI, dibalas sebagai teks mengalir (`text/plain`). |
+
+## Analisis lead dengan AI
+
+Tombol **Analisis dengan AI** di layar All Leads mengirim tabel lead ke OpenAI
+dan menampilkan hasilnya sambil mengalir — huruf demi huruf, bukan menunggu satu
+respons utuh. Model diminta membalas dalam empat bagian tetap: Tindakan hari ini,
+Risiko, Pola yang terlihat, dan Catatan data.
+
+- **Nomor HP disamarkan sebelum keluar** (`0812••••21`). Analisis ini tidak butuh
+  nomor yang bisa dihubungi, dan lead di database adalah orang sungguhan — jadi
+  nomor mereka tidak pernah meninggalkan server.
+- **Model bisa diganti** lewat `OPENAI_MODEL`. Bawaannya `gpt-4o-mini`: analisis
+  ini meringkas puluhan baris, bukan menalar berat. Daftar model OpenAI berubah
+  lebih cepat daripada kode ini, jadi pilihannya sengaja tidak dikunci.
+- **Bagian "Catatan data"** memaksa model menyebutkan keterbatasannya sendiri —
+  data contoh atau sungguhan, berapa lead terbaca, apa yang tidak bisa
+  disimpulkan dari tabel.
+- **Batas biaya per penekanan:** maksimum 200 lead dikirim dan 900 token keluar.
+  Menutup panel membatalkan permintaan lewat `AbortSignal`, jadi token berhenti
+  ditagih begitu pengguna berpaling.
+- **Galat di awal** (kunci ditolak, model tidak dikenal, kuota habis) dibalas
+  sebagai status HTTP dengan pesan aslinya, bukan disisipkan ke dalam teks
+  analisis — galat yang menyamar sebagai temuan lebih buruk daripada galat yang
+  kelihatan galat.
 
 **Keamanan.** Semua endpoint yang mengubah data menolak permintaan lintas-asal.
 Di atas itu, `POST /api/setup` dan `POST /api/leads` mewajibkan header

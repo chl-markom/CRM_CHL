@@ -35,12 +35,25 @@ export const blobToken = () => pick('BLOB_READ_WRITE_TOKEN');
  */
 export const appApiKey = () => pick('CRM_API_KEY', 'APP_API_KEY', 'API_KEY');
 
-/** Kunci penyedia model, dilaporkan di health check tapi belum dipakai fitur apa pun. */
-export const providerKey = () => pick('ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY');
+/** Kunci OpenAI — dipakai tombol “Analisis dengan AI” di layar All Leads. */
+export const openaiKey = () => pick('OPENAI_API_KEY');
+
+/**
+ * Model yang dipakai untuk analisis.
+ *
+ * Sengaja bisa diganti lewat variabel lingkungan: daftar model OpenAI berubah
+ * lebih cepat daripada kode ini, dan kunci yang berbeda punya akses yang
+ * berbeda pula. Bawaannya model kecil yang murah — analisis ini meringkas
+ * puluhan baris, bukan menalar berat.
+ */
+export const openaiModel = () => openaiModelName().value ?? DEFAULT_MODEL;
+export const DEFAULT_MODEL = 'gpt-4o-mini';
+const openaiModelName = () => pick('OPENAI_MODEL');
 
 /** Apakah Neon terkonfigurasi — dipakai halaman/route untuk memilih sumber data. */
 export const hasDatabase = () => Boolean(databaseUrl().value);
 export const hasBlob = () => Boolean(blobToken().value);
+export const hasOpenAI = () => Boolean(openaiKey().value);
 
 /**
  * Ringkasan aman-untuk-ditampilkan: nama variabel yang terbaca, tapi tidak
@@ -51,7 +64,7 @@ export function envSummary() {
   const db = databaseUrl();
   const blob = blobToken();
   const key = appApiKey();
-  const provider = providerKey();
+  const openai = openaiKey();
 
   let dbHost: string | undefined;
   let dbName: string | undefined;
@@ -69,6 +82,11 @@ export function envSummary() {
     database: { configured: Boolean(db.value), variable: db.from, host: dbHost, name: dbName },
     blob: { configured: Boolean(blob.value), variable: blob.from },
     apiKey: { configured: Boolean(key.value), variable: key.from },
-    providerKey: { configured: Boolean(provider.value), variable: provider.from },
+    openai: {
+      configured: Boolean(openai.value),
+      variable: openai.from,
+      model: openaiModel(),
+      modelFromEnv: Boolean(openaiModelName().value),
+    },
   };
 }

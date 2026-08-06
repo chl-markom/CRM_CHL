@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/app-state';
 import { LEADS, LEAD_FILTERS, type Lead, skorLabel, skorTag } from '@/lib/data';
 import Icon from '@/components/Icon';
+import { LeadAnalysisPanel, useLeadAnalysis } from '@/components/LeadAnalysis';
 
 const MUTED = 'color-mix(in srgb, var(--color-text) 55%, transparent)';
 
@@ -21,6 +22,7 @@ export default function AllLeadsScreen() {
    */
   const [rows, setRows] = useState<Lead[]>(LEADS);
   const [source, setSource] = useState<'neon' | 'placeholder' | null>(null);
+  const analysis = useLeadAnalysis();
 
   useEffect(() => {
     let live = true;
@@ -78,6 +80,16 @@ export default function AllLeadsScreen() {
           <Icon name="ph-download-simple" />
           Ekspor
         </button>
+        <button
+          type="button"
+          onClick={analysis.run}
+          disabled={analysis.streaming}
+          className="btn btn-secondary"
+          style={{ color: 'var(--color-accent-700)' }}
+        >
+          <Icon name="ph-sparkle" />
+          {analysis.streaming ? 'Menganalisis…' : 'Analisis dengan AI'}
+        </button>
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ fontSize: 11, letterSpacing: '.1em', textTransform: 'uppercase', color: 'color-mix(in srgb, var(--color-text) 50%, transparent)' }}>
             Detail lead
@@ -94,6 +106,8 @@ export default function AllLeadsScreen() {
           </div>
         </div>
       </div>
+
+      <LeadAnalysisPanel state={analysis} />
 
       {/* Filters stick to the top of the scroll area — long list, PRD §5.2. */}
       <div

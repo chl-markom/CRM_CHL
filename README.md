@@ -24,6 +24,7 @@ layar itu menguji koneksi sungguhan, bukan sekadar mengecek variabel terisi.
 | --- | --- | --- |
 | Neon (Postgres) | `DATABASE_URL` | Tabel `leads` dan `assets` |
 | Vercel Blob | `BLOB_READ_WRITE_TOKEN` | Gambar siteplan & foto cluster |
+| OpenAI | `OPENAI_API_KEY` | Tombol “Analisis dengan AI” di All Leads |
 | Kunci API | `CRM_API_KEY` | Melindungi endpoint yang mengubah data |
 
 Di Vercel, dua yang pertama terisi otomatis saat Neon dan Blob disambungkan

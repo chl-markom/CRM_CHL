@@ -35,7 +35,14 @@ export async function GET() {
       ok: env.apiKey.configured,
       error: env.apiKey.configured ? undefined : 'CRM_API_KEY belum diisi — endpoint tulis tidak terlindungi kunci.',
     },
-    providerKey: env.providerKey,
+    // Sengaja tidak di-ping: memanggil OpenAI untuk mengecek kunci berarti
+    // membayar token setiap kali halaman status dibuka. Kunci yang salah
+    // ketahuan saat tombol analisis ditekan, dengan pesan galat aslinya.
+    openai: {
+      ...env.openai,
+      ok: env.openai.configured,
+      error: env.openai.configured ? undefined : 'OPENAI_API_KEY belum diisi.',
+    },
   };
 
   // Kunci API hanya peringatan, bukan penentu sehat/tidak: aplikasi tetap

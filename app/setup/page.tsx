@@ -27,6 +27,8 @@ interface ServiceState {
   leadCount?: number;
   migrated?: boolean;
   count?: number;
+  model?: string;
+  modelFromEnv?: boolean;
 }
 
 interface Health {
@@ -36,7 +38,7 @@ interface Health {
     database: ServiceState;
     blob: ServiceState;
     apiKey: ServiceState;
-    providerKey: ServiceState;
+    openai: ServiceState;
   };
 }
 
@@ -254,14 +256,18 @@ export default function SetupScreen() {
             detail={[['Variabel', s.apiKey.variable ?? '—']]}
           />
           <Row
-            title="Kunci penyedia model"
-            tone={s.providerKey.configured ? 'ok' : 'warn'}
+            title="OpenAI"
+            tone={s.openai.configured ? 'ok' : 'bad'}
             note={
-              s.providerKey.configured
-                ? 'Terbaca, tapi belum ada fitur di Fase 1 yang memakainya.'
-                : 'Tidak ada yang terbaca. Fase 1 memang belum memakai model AI — abaikan bila kunci yang Anda pasang memang bukan untuk itu.'
+              s.openai.configured
+                ? 'Tombol “Analisis dengan AI” di layar All Leads aktif. Kunci tidak diuji di sini — menguji berarti membayar token setiap kali halaman ini dibuka; kunci yang salah ketahuan saat tombolnya ditekan.'
+                : 'OPENAI_API_KEY belum terbaca. Pasang di Vercel → Settings → Environment Variables, lalu deploy ulang.'
             }
-            detail={[['Variabel', s.providerKey.variable ?? '—']]}
+            detail={[
+              ['Variabel', s.openai.variable ?? '—'],
+              ['Model', s.openai.model ?? '—'],
+              ['Asal model', s.openai.modelFromEnv ? 'OPENAI_MODEL' : 'bawaan aplikasi'],
+            ]}
           />
         </div>
       )}

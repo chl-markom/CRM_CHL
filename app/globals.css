@@ -56,6 +56,18 @@ a:hover {
   }
 }
 
+/* Caret yang berkedip di ujung teks analisis selama masih mengalir. */
+@keyframes caretBlink {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  55%,
+  100% {
+    opacity: 0;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
