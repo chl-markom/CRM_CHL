@@ -14,7 +14,7 @@ import { NextResponse } from 'next/server';
 import { checkSameOrigin } from '@/lib/api-guard';
 import { hasBlob, hasDatabase } from '@/lib/env';
 import { ALLOWED_TYPES, MAX_UPLOAD_BYTES, putImage } from '@/lib/blob';
-import { saveAsset } from '@/lib/db';
+import { saveAsset, withSchema } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,17 +72,27 @@ export async function POST(req: Request) {
   try {
     const blob = await putImage(slot, file);
 
-    let persisted = false;
+    // Dibiarkan `undefined` saat database memang belum dipasang: yang perlu
+    // diperingatkan adalah pencatatan yang *gagal*, bukan pencatatan yang
+    // sejak awal tidak diminta.
+    let persisted: boolean | undefined;
     let persistError: string | undefined;
     if (hasDatabase()) {
+      persisted = false;
       try {
-        await saveAsset({
-          slot,
-          url: blob.url,
-          pathname: blob.pathname,
-          contentType: file.type,
-          size: file.size,
-        });
+        // Lewat `withSchema`: pada database yang baru dibuat, tabel `assets`
+        // belum ada, dan tanpa ini unggahan pertama akan berhasil di Blob tapi
+        // hilang begitu halaman dimuat ulang — kegagalan yang paling
+        // membingungkan karena gambarnya sempat terlihat.
+        await withSchema(() =>
+          saveAsset({
+            slot,
+            url: blob.url,
+            pathname: blob.pathname,
+            contentType: file.type,
+            size: file.size,
+          }),
+        );
         persisted = true;
       } catch (e) {
         persistError = e instanceof Error ? e.message : String(e);

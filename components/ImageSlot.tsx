@@ -78,13 +78,19 @@ export default function ImageSlot({
       fetch('/api/upload', { method: 'POST', body })
         .then(async (r) => {
           const data = (await r.json().catch(() => null)) as
-            | { ok?: boolean; url?: string; error?: string }
+            | { ok?: boolean; url?: string; error?: string; persisted?: boolean }
             | null;
           if (!r.ok || !data?.ok || !data.url) {
             // 503 = Blob belum dipasang. Itu keadaan yang sah untuk prototipe,
             // jadi cukup pertahankan pratinjau lokal tanpa memerahkan layar.
             if (r.status !== 503) setError(data?.error ?? `Unggah gagal (${r.status})`);
             return;
+          }
+          // Berkasnya sampai di Blob tetapi URL-nya gagal dicatat: gambarnya
+          // akan hilang saat halaman dimuat ulang. Itu perlu dikatakan sekarang,
+          // bukan ditemukan sendiri oleh pengguna besok pagi.
+          if (data.persisted === false) {
+            setError('Terunggah, tapi belum tercatat di database — bisa hilang saat halaman dimuat ulang.');
           }
           setUrl(data.url);
           if (objectUrl.current) {

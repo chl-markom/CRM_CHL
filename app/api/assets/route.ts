@@ -8,7 +8,7 @@
 
 import { NextResponse } from 'next/server';
 import { hasDatabase } from '@/lib/env';
-import { listAssets } from '@/lib/db';
+import { listAssets, withSchema } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -18,7 +18,7 @@ export async function GET() {
   if (!hasDatabase()) return NextResponse.json({ ok: true, assets: {} }, { headers });
 
   try {
-    const rows = await listAssets();
+    const rows = await withSchema(() => listAssets());
     const assets = Object.fromEntries(rows.map((r) => [r.slot, r.url]));
     return NextResponse.json({ ok: true, assets }, { headers });
   } catch {
