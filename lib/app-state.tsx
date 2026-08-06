@@ -11,7 +11,10 @@ import {
   type ReactNode,
 } from 'react';
 import { usePathname } from 'next/navigation';
-import { INITIAL_COLUMNS, type PipeColumns, type Role } from './data';
+import { INITIAL_COLUMNS, LEADS, LEAD_STAGES, type Lead, type PipeColumns, type Role } from './data';
+
+/** Lead dari database membawa `id`; data placeholder tidak. */
+export type LeadRow = Lead & { id?: number };
 
 /**
  * Prototype-wide state — the counterpart of the mockup's single `state`
@@ -55,6 +58,10 @@ interface AppState {
   setDialog: (v: boolean) => void;
   columns: PipeColumns;
   moveCard: (id: number, toStage: string) => void;
+  /** Sumber lead tunggal untuk seluruh aplikasi. */
+  leads: LeadRow[];
+  leadsSource: 'neon' | 'placeholder' | null;
+  reloadLeads: () => Promise<void>;
   showPhaseBadges: boolean;
 }
 
@@ -73,6 +80,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [kav, setKav] = useState<number | null>(null);
   const [dialog, setDialog] = useState(false);
   const [columns, setColumns] = useState<PipeColumns>(INITIAL_COLUMNS);
+  const [leads, setLeads] = useState<LeadRow[]>(LEADS);
+  const [leadsSource, setLeadsSource] = useState<'neon' | 'placeholder' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flash = useCallback((msg: string) => {
@@ -92,10 +101,60 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   /**
+   * Lead diambil sekali di sini, bukan di tiap layar.
+   *
+   * All Leads, Pipeline, Lead Assignment, Follow Up, dan panel detail semuanya
+   * memandang kumpulan yang sama. Kalau masing-masing mengambil sendiri, satu
+   * layar bisa menampilkan tahap yang sudah usang sementara layar sebelah sudah
+   * memperbaruinya — dan pengguna yang menanggung kebingungannya.
+   */
+  const reloadLeads = useCallback(async () => {
+    try {
+      const r = await fetch('/api/leads', { cache: 'no-store' });
+      const d = (await r.json()) as { leads?: LeadRow[]; source?: 'neon' | 'placeholder' };
+      if (d.leads) {
+        setLeads(d.leads);
+        setLeadsSource(d.source ?? null);
+      }
+    } catch {
+      // Biarkan data placeholder yang sudah terpasang — layar tetap tergambar.
+      setLeadsSource('placeholder');
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadLeads();
+  }, [reloadLeads]);
+
+  /**
+   * Papan Pipeline dibangun ulang dari lead setiap kali daftarnya berubah.
+   * Tahap lead adalah kebenarannya; kolom papan hanya cara menampilkannya.
+   */
+  useEffect(() => {
+    if (leadsSource !== 'neon') return;
+    const next: PipeColumns = {};
+    for (const stage of LEAD_STAGES) next[stage] = [];
+    for (const l of leads) {
+      const stage = (LEAD_STAGES as readonly string[]).includes(l.status) ? l.status : 'Baru';
+      next[stage].push({
+        id: l.id ?? -1,
+        nama: l.nama,
+        cluster: l.cluster,
+        budget: l.budget,
+        skor: l.skor,
+        flag: '',
+      });
+    }
+    setColumns(next);
+  }, [leads, leadsSource]);
+
+  /**
    * Move a card between pipeline stages. Every move is (notionally) written
    * to the lead's timeline — the toast stands in for that here.
    */
   const moveCard = useCallback((id: number, toStage: string) => {
+    // Optimistis: kartu berpindah seketika, penyimpanannya menyusul. Kalau
+    // gagal, `reloadLeads` di pemanggil yang mengembalikannya ke keadaan asli.
     setColumns((prev) => {
       let card = null;
       const next: PipeColumns = {};
@@ -135,9 +194,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setDialog,
       columns,
       moveCard,
+      leads,
+      leadsSource,
+      reloadLeads,
       showPhaseBadges: CONFIG.showPhaseBadges,
     }),
-    [role, theme, toast, flash, dash, pipeView, leadMode, setLeadMode, availTab, drawer, kav, dialog, columns, moveCard],
+    [role, theme, toast, flash, dash, pipeView, leadMode, setLeadMode, availTab, drawer, kav, dialog, columns, moveCard, leads, leadsSource, reloadLeads],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

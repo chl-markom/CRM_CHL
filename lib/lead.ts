@@ -1,14 +1,22 @@
 import { LEADS, skorLabel, skorTag, type Lead } from './data';
 
 export interface LeadView extends Lead {
+  id?: number;
   skorClass: string;
   label: string;
   salesShort: string;
 }
 
-/** The lead behind the drawer / detail page; index 1 (Ibu D) is the default. */
-export function leadAt(i: number | null | undefined): LeadView {
-  const active = LEADS[i == null || !LEADS[i] ? 1 : i];
+/**
+ * Lead di balik drawer / halaman detail; indeks 1 (Ibu D) adalah bawaannya.
+ *
+ * Menerima daftarnya sebagai argumen, bukan membaca `LEADS` langsung: sejak
+ * lead diambil dari database, daftar yang berlaku ada di app-state, dan
+ * membaca senarai statis di sini akan membuat panel menampilkan data lama.
+ */
+export function leadAt(i: number | null | undefined, daftar: Lead[] = LEADS): LeadView {
+  const sumber = daftar.length > 0 ? daftar : LEADS;
+  const active = sumber[i == null || !sumber[i] ? Math.min(1, sumber.length - 1) : i];
   return {
     ...active,
     skorClass: skorTag(active.skor),

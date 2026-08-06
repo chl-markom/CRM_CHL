@@ -3,34 +3,62 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useApp } from '@/lib/app-state';
-import { LEADS, STAGE_ACCENT, STAGE_VALUE } from '@/lib/data';
+import { STAGE_ACCENT, STAGE_VALUE } from '@/lib/data';
 import Icon from '@/components/Icon';
 
 const MUTED = 'color-mix(in srgb, var(--color-text) 55%, transparent)';
 
 export default function PipelineScreen() {
   const router = useRouter();
-  const { columns, moveCard, pipeView, setPipeView, leadMode, setDrawer, flash } = useApp();
+  const { columns, moveCard, pipeView, setPipeView, leadMode, setDrawer, flash, leads, leadsSource, reloadLeads } =
+    useApp();
   const [dragId, setDragId] = useState<number | null>(null);
 
   const openLead = (nama: string) => {
-    const idx = LEADS.findIndex((r) => r.nama === nama);
+    const idx = leads.findIndex((r) => r.nama === nama);
     const i = idx < 0 ? 1 : idx;
     if (leadMode === 'drawer') setDrawer(i);
     else router.push(`/leads/detail/${i}`);
   };
 
-  const drop = (stage: string) => {
+  const drop = async (stage: string) => {
     if (dragId == null) return;
     let card = null;
     for (const s of Object.keys(columns)) {
       const hit = columns[s].find((c) => c.id === dragId);
       if (hit) card = hit;
     }
+    // Kartu berpindah dulu supaya seretan terasa langsung; penyimpanannya
+    // menyusul, dan `reloadLeads` mengembalikannya bila server menolak.
     moveCard(dragId, stage);
     setDragId(null);
-    // Every stage change is written to the lead's timeline (PRD §5.2).
-    if (card) flash(card.nama + ' dipindahkan ke ' + stage + ' · tercatat di timeline');
+    if (!card) return;
+
+    if (leadsSource !== 'neon') {
+      flash(`${card.nama} dipindahkan ke ${stage} — data contoh, tidak tersimpan`);
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/leads/${dragId}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ status: stage }),
+      });
+      const d = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok || !d?.ok) {
+        flash(d?.error ?? `Gagal memindahkan (${res.status})`);
+        await reloadLeads();
+        return;
+      }
+      // Setiap perubahan tahap tercatat di riwayat lead (PRD §5.2) — dilakukan
+      // oleh endpoint-nya, bukan di sini.
+      flash(`${card.nama} dipindahkan ke ${stage} · tercatat di riwayat`);
+      await reloadLeads();
+    } catch (e) {
+      flash(e instanceof Error ? e.message : String(e));
+      await reloadLeads();
+    }
   };
 
   const stages = Object.keys(columns).map((name) => ({
@@ -81,7 +109,7 @@ export default function PipelineScreen() {
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
-                drop(c.name);
+                void drop(c.name);
               }}
               style={{
                 width: 236,

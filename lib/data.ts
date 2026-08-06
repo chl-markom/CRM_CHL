@@ -66,7 +66,25 @@ export interface Lead {
   sales: string;
   masuk: string;
   last: string;
+  /** Diisi hanya oleh baris dari database — data placeholder tidak punya jadwal. */
+  followup?: string | null;
+  catatan?: string;
 }
+
+/** Tahap lead, urut. Sama dengan kolom papan Pipeline. */
+export const LEAD_STAGES = [
+  'Baru',
+  'Dihubungi',
+  'Prospek',
+  'Survey / Presentasi',
+  'Negosiasi',
+  'Booking',
+  'Closing (Akad)',
+  'Lost',
+] as const;
+
+/** Sales yang bisa dipilih saat assignment. */
+export const SALES_NAMES = ['Sales A', 'Sales B', 'Sales C', 'Sales D', 'Sales E'] as const;
 
 const L = (
   nama: string,

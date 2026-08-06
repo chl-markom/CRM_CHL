@@ -3,17 +3,18 @@
 import Link from 'next/link';
 import { use } from 'react';
 import { useApp } from '@/lib/app-state';
-import { LEAD_DOCS, TIMELINE } from '@/lib/data';
+import { LEAD_DOCS } from '@/lib/data';
 import { leadAt, leadProfile } from '@/lib/lead';
 import Icon from '@/components/Icon';
+import { ContactButtons, LeadTimeline } from '@/components/LeadContact';
 
 const MUTED = 'color-mix(in srgb, var(--color-text) 60%, transparent)';
 
 /** Detail lead, alternatif "Halaman penuh". */
 export default function LeadDetailScreen({ params }: { params: Promise<{ index: string }> }) {
   const { index } = use(params);
-  const { setDialog, flash } = useApp();
-  const lead = leadAt(Number(index));
+  const { setDialog, leads } = useApp();
+  const lead = leadAt(Number(index), leads);
 
   return (
     <div style={{ maxWidth: 1060 }}>
@@ -37,14 +38,7 @@ export default function LeadDetailScreen({ params }: { params: Promise<{ index: 
           </div>
         </div>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" onClick={() => flash('Template WhatsApp dibuka')} className="btn btn-secondary">
-            <Icon name="ph-whatsapp-logo" />
-            WhatsApp
-          </button>
-          <button type="button" onClick={() => flash('Panggilan dimulai · aktivitas dicatat')} className="btn btn-secondary">
-            <Icon name="ph-phone" />
-            Telepon
-          </button>
+          <ContactButtons lead={lead} />
           <button type="button" onClick={() => setDialog(true)} className="btn btn-primary">
             <Icon name="ph-house-line" />
             Konversi ke Booking
@@ -57,31 +51,7 @@ export default function LeadDetailScreen({ params }: { params: Promise<{ index: 
       <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 1fr', gap: 44 }}>
         <section>
           <h5 style={{ marginBottom: 12 }}>Riwayat aktivitas</h5>
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            {TIMELINE.map((tl) => (
-              <div key={tl.text} style={{ display: 'flex', gap: 14, paddingBottom: 18 }}>
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 'none' }}>
-                  <Icon name={tl.icon} style={{ fontSize: 18, color: tl.color }} />
-                  <span style={{ flex: 1, width: 1, background: 'var(--color-divider)', marginTop: 6 }} />
-                </div>
-                <div>
-                  <div style={{ fontSize: 14 }}>{tl.text}</div>
-                  <div style={{ fontSize: 11.5, color: 'color-mix(in srgb, var(--color-text) 50%, transparent)' }}>
-                    {tl.meta}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-          <textarea className="input" placeholder="Tulis catatan hasil percakapan…" />
-          <button
-            type="button"
-            onClick={() => flash('Catatan tersimpan di timeline lead')}
-            className="btn btn-secondary"
-            style={{ marginTop: 8 }}
-          >
-            Simpan catatan
-          </button>
+          <LeadTimeline lead={lead} />
         </section>
 
         <section>

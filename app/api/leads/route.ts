@@ -80,6 +80,11 @@ export async function POST(req: Request) {
       sales: typeof input.sales === 'string' ? input.sales : '—',
       masuk: typeof input.masuk === 'string' ? input.masuk : '',
       last: typeof input.last === 'string' ? input.last : '',
+      followup:
+        typeof input.followup === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.followup)
+          ? input.followup
+          : null,
+      catatan: typeof input.catatan === 'string' ? input.catatan.slice(0, 2000) : '',
     });
 
     // `insertLead` mengembalikan null saat nomor HP sudah terpakai — deteksi

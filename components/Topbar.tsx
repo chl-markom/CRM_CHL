@@ -4,10 +4,11 @@ import { usePathname } from 'next/navigation';
 import { titleFor } from '@/lib/nav';
 import { useApp, useUser } from '@/lib/app-state';
 import Icon from './Icon';
+import Notifications from './Notifications';
 
 export default function Topbar() {
   const pathname = usePathname();
-  const { theme, toggleTheme, toggleRole, flash } = useApp();
+  const { theme, toggleTheme, toggleRole } = useApp();
   const user = useUser();
   const [crumb, title] = titleFor(pathname);
 
@@ -68,26 +69,7 @@ export default function Topbar() {
         <Icon name={theme === 'dark' ? 'ph-sun' : 'ph-moon-stars'} style={{ fontSize: 17 }} />
       </button>
 
-      <button
-        type="button"
-        onClick={() => flash('3 notifikasi baru · lead baru dari Cluster A')}
-        className="btn btn-secondary btn-icon"
-        title="Notifikasi"
-        style={{ position: 'relative' }}
-      >
-        <Icon name="ph-bell" style={{ fontSize: 17 }} />
-        <span
-          style={{
-            position: 'absolute',
-            top: 5,
-            right: 6,
-            width: 6,
-            height: 6,
-            borderRadius: '50%',
-            background: 'var(--color-accent-2)',
-          }}
-        />
-      </button>
+      <Notifications />
 
       <button
         type="button"

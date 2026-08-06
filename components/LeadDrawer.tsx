@@ -2,15 +2,15 @@
 
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/app-state';
-import { TIMELINE } from '@/lib/data';
 import { leadAt, leadProfile } from '@/lib/lead';
 import Icon from './Icon';
+import { ContactButtons, LeadTimeline } from './LeadContact';
 
 /** Detail lead, alternatif "Panel samping" — keeps the list in context. */
 export default function LeadDrawer() {
   const router = useRouter();
-  const { drawer, setDrawer, setDialog, flash } = useApp();
-  const lead = leadAt(drawer);
+  const { drawer, setDrawer, setDialog, leads } = useApp();
+  const lead = leadAt(drawer, leads);
   const close = () => setDrawer(null);
 
   return (
@@ -59,15 +59,8 @@ export default function LeadDrawer() {
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, margin: '18px 0' }}>
-          <button type="button" onClick={() => flash('Template WhatsApp dibuka')} className="btn btn-secondary" style={{ flex: 1 }}>
-            <Icon name="ph-whatsapp-logo" />
-            WhatsApp
-          </button>
-          <button type="button" onClick={() => flash('Panggilan dimulai · aktivitas dicatat')} className="btn btn-secondary" style={{ flex: 1 }}>
-            <Icon name="ph-phone" />
-            Telepon
-          </button>
+        <div style={{ margin: '18px 0' }}>
+          <ContactButtons lead={lead} block />
         </div>
 
         <button type="button" onClick={() => setDialog(true)} className="btn btn-primary btn-block" style={{ marginBottom: 20 }}>
@@ -90,19 +83,8 @@ export default function LeadDrawer() {
         </table>
 
         <h6 style={{ marginBottom: 10 }}>Timeline</h6>
-        <div style={{ display: 'flex', flexDirection: 'column' }}>
-          {TIMELINE.map((tl) => (
-            <div key={tl.text} style={{ display: 'flex', gap: 12, paddingBottom: 16 }}>
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 'none' }}>
-                <Icon name={tl.icon} style={{ fontSize: 17, color: tl.color }} />
-                <span style={{ flex: 1, width: 1, background: 'var(--color-divider)', marginTop: 5 }} />
-              </div>
-              <div>
-                <div style={{ fontSize: 13.5 }}>{tl.text}</div>
-                <div style={{ fontSize: 11, color: 'color-mix(in srgb, var(--color-text) 50%, transparent)' }}>{tl.meta}</div>
-              </div>
-            </div>
-          ))}
+        <div style={{ marginBottom: 18 }}>
+          <LeadTimeline lead={lead} compact />
         </div>
 
         <a

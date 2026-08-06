@@ -68,6 +68,40 @@ atau sedang tidak menjawab.
 | `GET /api/customers` | Dari Neon; jatuh kembali ke placeholder bila kosong atau tidak tersedia. |
 | `POST /api/customers` | Tambah customer; NIK ganda → `409`. |
 | `PATCH /api/customers/[id]` | Ubah tahap, status KPR, jadwal follow up, catatan, terbayar, dokumen. |
+| `PATCH /api/leads/[id]` | Ubah tahap, sales, skor, jadwal, catatan, arsip — tiap perubahan tercatat di riwayat. |
+| `POST /api/leads/bulk` | Aksi massal: assign, ubah tahap, arsipkan. Satu pernyataan `UPDATE`. |
+| `POST /api/leads/import` | Impor CSV; nomor HP ganda dilewati, bukan menggagalkan berkas. |
+| `GET/POST /api/activities` | Riwayat aktivitas lead & customer. |
+
+## Tombol yang bekerja
+
+Sebelumnya hampir setiap tombol hanya memunculkan toast. Yang kini benar-benar
+bekerja:
+
+| Layar | Bekerja |
+| --- | --- |
+| All Leads | Cari, lima penyaring, pilih baris, assign/ubah tahap/arsip massal, tambah lead, impor CSV, ekspor CSV, paginasi |
+| Pipeline | Seret kartu → tahap lead tersimpan dan tercatat di riwayat |
+| Lead Assignment | Kolam & beban dihitung dari lead; assign per pilihan; bagi otomatis ke sales paling ringan |
+| Follow Up | Dikelompokkan dari tanggal jadwal; WhatsApp & telepon jadi tautan; catat hasil sekaligus menjadwalkan ulang |
+| Detail Lead & panel samping | WhatsApp/telepon nyata, riwayat dari database, simpan catatan |
+| Konversi ke Booking | Membuat customer dari lead, menautkan `lead_id`, memindahkan lead ke Booking, menandai diskon lewat batas |
+| Database Customer | Cari, saring, ubah tahap/KPR/jadwal/dokumen, tambah customer, ekspor CSV |
+| Topbar | Lonceng notifikasi berisi follow up terlambat, lead belum di-assign, lead baru belum dihubungi |
+
+**Notifikasi diturunkan, bukan disimpan.** Semua yang perlu diberitahukan sudah
+terbaca dari lead. Tabel notifikasi terpisah hanya akan menyimpan salinan yang
+bisa basi, dan notifikasi basi lebih buruk daripada tidak ada notifikasi.
+
+**Lead diambil sekali di app-state**, bukan per layar. All Leads, Pipeline,
+Assignment, Follow Up, dan panel detail memandang kumpulan yang sama; kalau
+masing-masing mengambil sendiri, satu layar bisa menampilkan tahap yang sudah
+usang sementara layar sebelah sudah memperbaruinya.
+
+**Yang masih berupa peraga.** Layar Inventory (Cluster, Unit, Availability)
+belum punya tabel sendiri — tombolnya masih toast, karena unit dan kavling perlu
+model data tersendiri. Layar `/mobile` adalah pajangan tiga layar HP, dan
+`/states` memang contoh pola Empty/Loading/Error; keduanya sengaja tetap peraga.
 
 ## Analisis lead dengan AI
 

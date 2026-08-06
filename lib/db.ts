@@ -61,6 +61,11 @@ const SCHEMA: string[] = [
   // Deteksi duplikat nomor HP (PRD §5.1) ditegakkan di level basis data.
   `CREATE UNIQUE INDEX IF NOT EXISTS leads_hp_key ON leads (hp)`,
   `CREATE INDEX IF NOT EXISTS leads_status_idx ON leads (status)`,
+  // Ditambahkan setelah tabel lead sudah beredar, jadi lewat ALTER — deployment
+  // yang sudah jalan tidak boleh kehilangan datanya hanya karena skema tumbuh.
+  `ALTER TABLE leads ADD COLUMN IF NOT EXISTS followup_berikutnya DATE`,
+  `ALTER TABLE leads ADD COLUMN IF NOT EXISTS catatan TEXT NOT NULL DEFAULT ''`,
+  `CREATE INDEX IF NOT EXISTS leads_followup_idx ON leads (followup_berikutnya)`,
   // Customer — lead yang sudah membeli. Lihat `lib/customer.ts` untuk alasan
   // pemilihan kolomnya.
   `CREATE TABLE IF NOT EXISTS customers (
@@ -106,6 +111,23 @@ const SCHEMA: string[] = [
   // Layar dibuka dengan urutan "yang paling terlambat dulu", jadi kolom inilah
   // yang paling sering diurutkan.
   `CREATE INDEX IF NOT EXISTS customers_followup_idx ON customers (followup_berikutnya)`,
+  // Jejak aktivitas: panggilan, pesan, perubahan tahap, assignment. Harus dibuat
+  // setelah `leads` dan `customers` karena merujuk keduanya — urutan di dalam
+  // senarai ini adalah urutan eksekusi.
+  //
+  // PRD §6 meminta lead diarsipkan dan bukan dihapus. Tabel inilah yang membuat
+  // arsip itu berarti: yang disimpan bukan cuma barisnya, tapi riwayatnya.
+  `CREATE TABLE IF NOT EXISTS activities (
+     id          SERIAL PRIMARY KEY,
+     lead_id     INTEGER REFERENCES leads(id) ON DELETE CASCADE,
+     customer_id INTEGER REFERENCES customers(id) ON DELETE CASCADE,
+     tipe        TEXT NOT NULL,
+     ringkasan   TEXT NOT NULL,
+     oleh        TEXT NOT NULL DEFAULT '—',
+     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS activities_lead_idx ON activities (lead_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS activities_customer_idx ON activities (customer_id, created_at DESC)`,
   // Gambar yang diunggah ke Blob: satu baris per slot (siteplan, foto cluster).
   `CREATE TABLE IF NOT EXISTS assets (
      slot        TEXT PRIMARY KEY,
@@ -176,17 +198,18 @@ export interface LeadRow extends Lead {
 }
 
 /** Lead aktif, terbaru dulu. */
-export async function listLeads(limit = 100): Promise<LeadRow[]> {
+export async function listLeads(limit = 200): Promise<LeadRow[]> {
   const sql = sqlClient();
   const rows = (await sql.query(
-    `SELECT id, nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last
+    `SELECT id, nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last,
+            followup_berikutnya, catatan
        FROM leads
       WHERE arsip = FALSE
       ORDER BY id ASC
       LIMIT $1`,
     [Math.min(Math.max(limit, 1), 500)],
-  )) as LeadRow[];
-  return rows;
+  )) as (LeadRow & { followup_berikutnya: Date | string | null })[];
+  return rows.map((r) => ({ ...r, followup: isoDate(r.followup_berikutnya) }));
 }
 
 export async function countLeads(): Promise<number> {
@@ -201,10 +224,12 @@ export async function countLeads(): Promise<number> {
 export async function insertLead(input: Partial<Lead> & { nama: string; hp: string }) {
   const sql = sqlClient();
   const rows = (await sql.query(
-    `INSERT INTO leads (nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+    `INSERT INTO leads (nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last,
+                        followup_berikutnya, catatan)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
      ON CONFLICT (hp) DO NOTHING
-     RETURNING id, nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last`,
+     RETURNING id, nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last,
+               followup_berikutnya, catatan`,
     [
       input.nama,
       input.hp,
@@ -216,9 +241,150 @@ export async function insertLead(input: Partial<Lead> & { nama: string; hp: stri
       input.sales ?? '—',
       input.masuk ?? '',
       input.last ?? '',
+      input.followup || null,
+      input.catatan ?? '',
     ],
-  )) as LeadRow[];
-  return rows[0] ?? null;
+  )) as (LeadRow & { followup_berikutnya: Date | string | null })[];
+  const r = rows[0];
+  return r ? { ...r, followup: isoDate(r.followup_berikutnya) } : null;
+}
+
+/* — perubahan lead — */
+
+/** Kolom lead yang boleh diubah dari layar. */
+export type LeadPatch = Partial<{
+  status: string;
+  sales: string;
+  skor: number;
+  followup: string | null;
+  catatan: string;
+  last: string;
+  arsip: boolean;
+}>;
+
+const LEAD_PATCH_COLS: Record<keyof LeadPatch, string> = {
+  status: 'status',
+  sales: 'sales',
+  skor: 'skor',
+  followup: 'followup_berikutnya',
+  catatan: 'catatan',
+  last: 'last',
+  arsip: 'arsip',
+};
+
+function buildSet(
+  patch: Record<string, unknown>,
+  cols: Record<string, string>,
+): { sets: string[]; values: unknown[] } {
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  for (const [key, column] of Object.entries(cols)) {
+    if (!(key in patch)) continue;
+    values.push(patch[key] === '' && key === 'followup' ? null : patch[key]);
+    sets.push(`${column} = $${values.length}`);
+  }
+  return { sets, values };
+}
+
+export async function updateLead(id: number, patch: LeadPatch): Promise<LeadRow | null> {
+  const { sets, values } = buildSet(patch as Record<string, unknown>, LEAD_PATCH_COLS);
+  if (sets.length === 0) return null;
+  values.push(id);
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `UPDATE leads SET ${sets.join(', ')}, updated_at = NOW()
+      WHERE id = $${values.length}
+      RETURNING id, nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last,
+                followup_berikutnya, catatan`,
+    values,
+  )) as (LeadRow & { followup_berikutnya: Date | string | null })[];
+  const r = rows[0];
+  return r ? { ...r, followup: isoDate(r.followup_berikutnya) } : null;
+}
+
+/**
+ * Perubahan massal untuk baris terpilih. Satu pernyataan, bukan perulangan
+ * `updateLead` — aksi massal di layar harus terlihat seketika, dan
+ * mengirim dua puluh permintaan HTTP berturut-turut membuatnya tersendat.
+ */
+export async function bulkUpdateLeads(ids: number[], patch: LeadPatch): Promise<number> {
+  if (ids.length === 0) return 0;
+  const { sets, values } = buildSet(patch as Record<string, unknown>, LEAD_PATCH_COLS);
+  if (sets.length === 0) return 0;
+  values.push(ids);
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `UPDATE leads SET ${sets.join(', ')}, updated_at = NOW()
+      WHERE id = ANY($${values.length}::int[])
+      RETURNING id`,
+    values,
+  )) as { id: number }[];
+  return rows.length;
+}
+
+/* — aktivitas — */
+
+export interface Activity {
+  id: number;
+  leadId: number | null;
+  customerId: number | null;
+  tipe: string;
+  ringkasan: string;
+  oleh: string;
+  createdAt: string;
+}
+
+interface ActivityDbRow {
+  id: number;
+  lead_id: number | null;
+  customer_id: number | null;
+  tipe: string;
+  ringkasan: string;
+  oleh: string;
+  created_at: Date | string;
+}
+
+const toActivity = (r: ActivityDbRow): Activity => ({
+  id: r.id,
+  leadId: r.lead_id,
+  customerId: r.customer_id,
+  tipe: r.tipe,
+  ringkasan: r.ringkasan,
+  oleh: r.oleh,
+  createdAt: typeof r.created_at === 'string' ? r.created_at : r.created_at.toISOString(),
+});
+
+export async function insertActivity(a: {
+  leadId?: number | null;
+  customerId?: number | null;
+  tipe: string;
+  ringkasan: string;
+  oleh?: string;
+}): Promise<Activity> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `INSERT INTO activities (lead_id, customer_id, tipe, ringkasan, oleh)
+     VALUES ($1,$2,$3,$4,$5)
+     RETURNING id, lead_id, customer_id, tipe, ringkasan, oleh, created_at`,
+    [a.leadId ?? null, a.customerId ?? null, a.tipe, a.ringkasan, a.oleh ?? '—'],
+  )) as ActivityDbRow[];
+  return toActivity(rows[0]);
+}
+
+export async function listActivities(
+  scope: { leadId?: number; customerId?: number },
+  limit = 50,
+): Promise<Activity[]> {
+  const sql = sqlClient();
+  const where = scope.leadId != null ? 'lead_id = $1' : 'customer_id = $1';
+  const id = scope.leadId ?? scope.customerId ?? 0;
+  const rows = (await sql.query(
+    `SELECT id, lead_id, customer_id, tipe, ringkasan, oleh, created_at
+       FROM activities WHERE ${where}
+      ORDER BY created_at DESC, id DESC LIMIT $2`,
+    [id, Math.min(Math.max(limit, 1), 200)],
+  )) as ActivityDbRow[];
+  return rows.map(toActivity);
 }
 
 /* — customer — */

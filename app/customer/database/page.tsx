@@ -13,6 +13,7 @@ import {
   type Customer,
 } from '@/lib/customer';
 import { useApp } from '@/lib/app-state';
+import { toCsv, unduhCsv } from '@/lib/csv';
 import Icon from '@/components/Icon';
 import CustomerDrawer from '@/components/CustomerDrawer';
 import CustomerForm from '@/components/CustomerForm';
@@ -114,6 +115,21 @@ export default function CustomerDatabaseScreen() {
     });
   }, [rows, cari, saring]);
 
+  function ekspor() {
+    const isi = toCsv(
+      ['Nama', 'HP', 'NIK', 'Cluster', 'Unit', 'Tipe', 'Harga', 'Terbayar', 'Metode', 'Bank',
+       'Status KPR', 'Tahap', 'Dokumen wajib', 'Follow up', 'Sales', 'Catatan'],
+      terlihat.map((c: Customer) => {
+        const d = kelengkapan(c.dokumen);
+        return [c.nama, c.hp, c.nik, c.cluster, c.unit, c.tipeUnit, c.harga, c.terbayar,
+                c.metodeBayar, c.bankKpr, c.statusKpr, c.tahap, `${d.siap}/${d.total}`,
+                c.followupBerikutnya ?? '', c.sales, c.catatan];
+      }),
+    );
+    unduhCsv(`customers-${new Date().toISOString().slice(0, 10)}.csv`, isi);
+    flash(`${terlihat.length} customer diekspor ke CSV`);
+  }
+
   /** Baris yang diperbarui dari panel harus langsung tercermin di tabel. */
   function terapkan(c: Customer) {
     setRows((prev) => prev.map((r) => (r.id === c.id ? c : r)));
@@ -153,7 +169,7 @@ export default function CustomerDatabaseScreen() {
         <button
           type="button"
           className="btn btn-secondary"
-          onClick={() => flash('Ekspor database customer ke Excel')}
+          onClick={ekspor}
         >
           <Icon name="ph-download-simple" />
           Ekspor

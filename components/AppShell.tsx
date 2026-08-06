@@ -6,7 +6,7 @@ import { useApp } from '@/lib/app-state';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 import LeadDrawer from './LeadDrawer';
-import DiscountDialog from './DiscountDialog';
+import BookingDialog from './BookingDialog';
 import Icon from './Icon';
 
 export default function AppShell({ children }: { children: ReactNode }) {
@@ -34,7 +34,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       </main>
 
       {drawerOpen && <LeadDrawer />}
-      {dialog && <DiscountDialog />}
+      {dialog && <BookingDialog />}
 
       {toast && (
         <div
