@@ -10,7 +10,7 @@
 
 import { NextResponse } from 'next/server';
 import { checkSameOrigin } from '@/lib/api-guard';
-import { hasDatabase, hasOpenAI } from '@/lib/env';
+import { hasDatabase, hasOpenAI, OPENAI_KEY_NAMES } from '@/lib/env';
 import { listLeads } from '@/lib/db';
 import { LEADS, type Lead } from '@/lib/data';
 import { streamAnalysis } from '@/lib/analyze';
@@ -43,7 +43,10 @@ export async function POST(req: Request) {
   }
   if (!hasOpenAI()) {
     return NextResponse.json(
-      { ok: false, error: 'OPENAI_API_KEY belum diisi. Buka /setup untuk memeriksanya.' },
+      {
+        ok: false,
+        error: `Kunci OpenAI tidak terbaca. Nama yang dicari: ${OPENAI_KEY_NAMES.join(' atau ')}. Buka /setup untuk memeriksanya.`,
+      },
       { status: 503 },
     );
   }

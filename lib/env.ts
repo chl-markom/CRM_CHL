@@ -35,8 +35,17 @@ export const blobToken = () => pick('BLOB_READ_WRITE_TOKEN');
  */
 export const appApiKey = () => pick('CRM_API_KEY', 'APP_API_KEY', 'API_KEY');
 
-/** Kunci OpenAI — dipakai tombol “Analisis dengan AI” di layar All Leads. */
-export const openaiKey = () => pick('OPENAI_API_KEY');
+/**
+ * Kunci OpenAI — dipakai tombol “Analisis dengan AI” di layar All Leads.
+ *
+ * `OPEN_AI_API_KEY` ikut dibaca karena mudah sekali salah ketik: nama resmi
+ * OpenAI tidak memakai garis bawah setelah `OPEN`, tapi tangan menuliskannya
+ * begitu. Menerima keduanya lebih baik daripada gagal diam-diam.
+ */
+export const openaiKey = () => pick('OPENAI_API_KEY', 'OPEN_AI_API_KEY');
+
+/** Nama yang diterima, untuk ditampilkan saat tidak satu pun terbaca. */
+export const OPENAI_KEY_NAMES = ['OPENAI_API_KEY', 'OPEN_AI_API_KEY'];
 
 /**
  * Model yang dipakai untuk analisis.

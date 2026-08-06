@@ -29,6 +29,7 @@ interface ServiceState {
   count?: number;
   model?: string;
   modelFromEnv?: boolean;
+  accepts?: string[];
 }
 
 interface Health {
@@ -261,10 +262,11 @@ export default function SetupScreen() {
             note={
               s.openai.configured
                 ? 'Tombol “Analisis dengan AI” di layar All Leads aktif. Kunci tidak diuji di sini — menguji berarti membayar token setiap kali halaman ini dibuka; kunci yang salah ketahuan saat tombolnya ditekan.'
-                : 'OPENAI_API_KEY belum terbaca. Pasang di Vercel → Settings → Environment Variables, lalu deploy ulang.'
+                : `Tidak ada yang terbaca. Periksa ejaan nama variabelnya di Vercel → Settings → Environment Variables, lalu deploy ulang — variabel baru hanya ikut pada build berikutnya.`
             }
             detail={[
-              ['Variabel', s.openai.variable ?? '—'],
+              ['Variabel terbaca', s.openai.variable ?? '—'],
+              ['Nama yang diterima', (s.openai.accepts ?? []).join(' · ') || '—'],
               ['Model', s.openai.model ?? '—'],
               ['Asal model', s.openai.modelFromEnv ? 'OPENAI_MODEL' : 'bawaan aplikasi'],
             ]}

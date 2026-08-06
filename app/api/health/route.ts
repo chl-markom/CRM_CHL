@@ -11,7 +11,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { envSummary } from '@/lib/env';
+import { envSummary, OPENAI_KEY_NAMES } from '@/lib/env';
 import { pingDatabase, type DbPing } from '@/lib/db';
 import { pingBlob, type BlobPing } from '@/lib/blob';
 
@@ -41,7 +41,13 @@ export async function GET() {
     openai: {
       ...env.openai,
       ok: env.openai.configured,
-      error: env.openai.configured ? undefined : 'OPENAI_API_KEY belum diisi.',
+      // Nama yang diterima ikut dikirim: kegagalan tersering di sini adalah
+      // variabel yang ada tapi namanya beda setipis satu garis bawah, dan
+      // menyebutkan nama yang dicari membuat layar status bisa mendiagnosisnya.
+      accepts: OPENAI_KEY_NAMES,
+      error: env.openai.configured
+        ? undefined
+        : `Tidak ada yang terbaca dari: ${OPENAI_KEY_NAMES.join(' atau ')}.`,
     },
   };
 
