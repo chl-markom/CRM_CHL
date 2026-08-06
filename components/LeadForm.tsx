@@ -11,6 +11,13 @@ import Icon from './Icon';
  * di database yang menegakkannya, dan pesan `409` dari server ditampilkan apa
  * adanya. Memeriksa di sisi peramban hanya akan menduakan aturan yang sama di
  * dua tempat, dan yang di peramban selalu yang lebih dulu usang.
+ *
+ * Tombol simpan sengaja tidak pernah dimatikan. Sebelumnya ia mati begitu
+ * daftar lead datang dari data contoh, dengan keterangan "Butuh database
+ * tersambung" — benar, tapi buntu: pengguna sudah mengetik sepuluh isian dan
+ * tidak punya satu pun langkah berikutnya. Sekarang penyebabnya disebutkan di
+ * atas form berikut tautan ke halaman status, dan bila pengguna tetap menekan
+ * simpan, server yang menjawab dengan alasan sebenarnya.
  */
 
 const MUTED = 'color-mix(in srgb, var(--color-text) 55%, transparent)';
@@ -51,11 +58,15 @@ function Field({ label, children, span }: { label: string; children: React.React
 export default function LeadForm({
   onClose,
   onCreated,
-  disabled,
+  readOnly,
+  reason,
 }: {
   onClose: () => void;
   onCreated: (l: Lead & { id: number }) => void;
-  disabled: boolean;
+  /** Daftar lead sedang memakai data contoh — simpan kemungkinan besar gagal. */
+  readOnly: boolean;
+  /** Sebab data contoh dipakai, dari `/api/leads`. */
+  reason?: string | null;
 }) {
   const [d, setD] = useState({
     nama: '',
@@ -71,6 +82,7 @@ export default function LeadForm({
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -82,30 +94,39 @@ export default function LeadForm({
 
   async function simpan(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     setError(null);
+    setErrorCode(null);
     try {
       const res = await fetch('/api/leads', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
+        // Yang dikirim persis isian pengguna; penyeragaman nomor, penjepitan
+        // skor, dan tanggal masuk dikerjakan server. Dua tempat yang
+        // membersihkan data yang sama pasti bergeser cepat atau lambat, dan
+        // yang di peramban tidak bisa dipercaya oleh siapa pun selain dirinya.
         body: JSON.stringify({
           ...d,
-          skor: Number(d.skor) || 0,
+          nama: d.nama.trim(),
+          hp: d.hp.trim(),
+          skor: Number(d.skor),
           sales: d.sales || '—',
-          masuk: 'Baru ditambahkan',
           last: 'Belum dihubungi',
         }),
       });
       const data = (await res.json().catch(() => null)) as
-        | { ok?: boolean; lead?: Lead & { id: number }; error?: string }
+        | { ok?: boolean; lead?: Lead & { id: number }; error?: string; code?: string }
         | null;
       if (!res.ok || !data?.ok || !data.lead) {
         setError(data?.error ?? `Gagal menyimpan (${res.status})`);
+        setErrorCode(data?.code ?? null);
         return;
       }
       onCreated(data.lead);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      setErrorCode('jaringan');
     } finally {
       setSaving(false);
     }
@@ -158,19 +179,55 @@ export default function LeadForm({
           </button>
         </header>
 
+        {readOnly && (
+          <p
+            style={{
+              margin: 0,
+              padding: '10px 20px',
+              fontSize: 12.5,
+              lineHeight: 1.5,
+              color: 'var(--color-text)',
+              borderBottom: '1px solid var(--color-divider)',
+              background: 'color-mix(in srgb, var(--color-process-yellow) 14%, transparent)',
+            }}
+          >
+            Daftar lead sedang menampilkan data contoh{reason ? ` — ${reason}` : ''}. Lead yang
+            disimpan hanya tercatat bila database sudah tersambung;{' '}
+            <a href="/setup" style={{ color: 'inherit' }}>
+              periksa status layanan
+            </a>
+            .
+          </p>
+        )}
+
         <div
           style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 14px', padding: '18px 20px' }}
         >
           <Field label="Nama">
-            <input required value={d.nama} onChange={(e) => set('nama', e.target.value)} style={input} />
+            <input
+              required
+              autoFocus
+              value={d.nama}
+              onChange={(e) => set('nama', e.target.value)}
+              style={input}
+            />
           </Field>
           <Field label="Telepon / WA">
             <input
               required
+              inputMode="tel"
+              autoComplete="tel"
               placeholder="08xxxxxxxxxx"
               value={d.hp}
               onChange={(e) => set('hp', e.target.value)}
-              style={input}
+              // Kesalahan yang menyebut nomor HP ditandai pada isiannya sendiri,
+              // bukan cuma di kaki form yang mungkin sudah tergulung keluar layar.
+              style={{
+                ...input,
+                ...(errorCode === 'hp-ganda' || errorCode === 'hp-pendek'
+                  ? { borderColor: 'var(--color-accent-2-700)' }
+                  : null),
+              }}
             />
           </Field>
           <Field label="Sumber">
@@ -247,15 +304,26 @@ export default function LeadForm({
             borderTop: '1px solid var(--color-divider)',
           }}
         >
-          {error && <span style={{ fontSize: 12.5, color: 'var(--color-accent-2-700)' }}>{error}</span>}
-          {disabled && !error && (
-            <span style={{ fontSize: 12, color: MUTED }}>Butuh database tersambung.</span>
+          {error && (
+            <span role="alert" style={{ fontSize: 12.5, color: 'var(--color-accent-2-700)' }}>
+              {error}
+              {errorCode === 'no-database' && (
+                <>
+                  {' '}
+                  <a href="/setup" style={{ color: 'inherit' }}>
+                    Buka status layanan
+                  </a>
+                </>
+              )}
+            </span>
           )}
-          <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+          {/* Kaki form tidak boleh menyusut: pesan galat yang panjang pernah
+              memeras tombolnya sampai tulisannya patah dua baris. */}
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexShrink: 0 }}>
             <button type="button" className="btn btn-secondary" onClick={onClose}>
               Batal
             </button>
-            <button type="submit" className="btn btn-primary" disabled={saving || disabled}>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
               {saving ? 'Menyimpan…' : 'Simpan lead'}
             </button>
           </span>

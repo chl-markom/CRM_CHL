@@ -236,10 +236,102 @@ const SCHEMA: string[] = [
    )`,
 ];
 
+/**
+ * Dua instance serverless yang kebetulan menjalankan DDL yang sama pada detik
+ * yang sama: `IF NOT EXISTS` memeriksa dan membuat dalam dua langkah terpisah,
+ * jadi yang kalah cepat bisa mendapat "already exists" — hasil akhirnya justru
+ * yang diinginkan, dan menggagalkan permintaan pengguna karenanya tidak masuk
+ * akal.
+ */
+function isDdlRace(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  // 42P07 tabel/indeks sudah ada · 42710 objek sudah ada · 23505 tabrakan di
+  // katalog sistem saat dua CREATE berjalan bersamaan.
+  if (code === '42P07' || code === '42710' || code === '23505') return true;
+  const msg = e instanceof Error ? e.message : String(e);
+  return /already exists|duplicate key value violates unique constraint "pg_/i.test(msg);
+}
+
 /** Membuat tabel & indeks bila belum ada. Aman dipanggil berulang kali. */
 export async function migrate(): Promise<void> {
   const sql = sqlClient();
-  for (const statement of SCHEMA) await sql.query(statement);
+  for (const statement of SCHEMA) {
+    try {
+      await sql.query(statement);
+    } catch (e) {
+      if (!isDdlRace(e)) throw e;
+    }
+  }
+}
+
+/* — kesiapan skema — */
+
+/**
+ * Migrasi otomatis, dijalankan paling banyak sekali per proses.
+ *
+ * Menyambungkan Neon di Vercel dulunya belum cukup: tabelnya baru ada setelah
+ * seseorang membuka `/setup` dan menekan tombolnya. Sampai itu terjadi setiap
+ * kueri gagal, tiap layar diam-diam jatuh ke data contoh, dan tombol simpan
+ * ikut mati — persis "tambah data tidak berfungsi" tanpa satu pun pesan yang
+ * menyebutkan tabelnya yang belum dibuat. Prasyarat tersembunyi seperti itu
+ * lebih baik dikerjakan sendiri oleh aplikasi.
+ *
+ * Yang tetap manual hanya *pengisian* data contoh (`seed`) — membuat tabel
+ * kosong tidak menghapus apa pun, sedangkan mengisi baris adalah keputusan.
+ */
+let schemaFor: string | null = null;
+let schemaRun: Promise<void> | null = null;
+let schemaBerjalan = false;
+
+export function ensureSchema(force = false): Promise<void> {
+  const { value } = databaseUrl();
+  if (!value) return Promise.reject(new DatabaseNotConfiguredError());
+  // `force` yang datang saat migrasi sedang berjalan ikut menunggu yang itu,
+  // bukan menyalakan yang kedua: satu permintaan yang gagal bersamaan dengan
+  // sepuluh lainnya tidak boleh berarti sebelas migrasi serentak.
+  if ((force && !schemaBerjalan) || schemaRun == null || schemaFor !== value) {
+    schemaFor = value;
+    schemaBerjalan = true;
+    // Kegagalan tidak di-cache: percobaan berikutnya harus mencoba lagi, bukan
+    // mewarisi galat dari saat Neon kebetulan sedang tidak menjawab.
+    schemaRun = migrate()
+      .catch((e: unknown) => {
+        schemaRun = null;
+        throw e;
+      })
+      .finally(() => {
+        schemaBerjalan = false;
+      });
+  }
+  return schemaRun;
+}
+
+/**
+ * `42P01` tabel belum ada, `42703` kolom belum ada. Keduanya berarti hal yang
+ * sama bagi pemanggil: skemanya tertinggal dari kode, dan `migrate()` yang
+ * idempoten itu memperbaikinya.
+ */
+function isSchemaLag(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (code === '42P01' || code === '42703') return true;
+  const msg = e instanceof Error ? e.message : String(e);
+  return /relation .+ does not exist|column .+ does not exist/i.test(msg);
+}
+
+/**
+ * Menjalankan kueri; bila gagal hanya karena skemanya tertinggal, migrasikan
+ * lalu coba sekali lagi. Percobaan ulangnya tunggal dan sengaja demikian —
+ * galat yang bertahan setelah migrasi adalah galat sungguhan yang harus naik
+ * ke pemanggil apa adanya.
+ */
+export async function withSchema<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof DatabaseNotConfiguredError || !isSchemaLag(e)) throw e;
+    await ensureSchema(true);
+    return fn();
+  }
 }
 
 /**

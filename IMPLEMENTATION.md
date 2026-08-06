@@ -59,13 +59,13 @@ atau sedang tidak menjawab.
 | Endpoint | Perilaku |
 | --- | --- |
 | `GET /api/health` | Menghubungi Neon dan Blob sungguhan, batas waktu 8 detik per layanan. `200` bila keduanya sehat, `503` bila tidak. Tidak pernah membocorkan nilai rahasia — hanya nama variabel dan nama host. |
-| `POST /api/setup` | Membuat tabel, lalu mengisi data contoh **hanya bila tabel `leads` masih kosong**. Idempoten. |
+| `POST /api/setup` | Membuat tabel, lalu mengisi data contoh **hanya bila tabel `leads` masih kosong**. Idempoten. Membuat tabelnya sendiri tidak lagi menjadi prasyarat: `withSchema` di `lib/db.ts` menangkap galat "relation/column does not exist", menjalankan migrasi, lalu mengulang kuerinya sekali — jadi Neon yang baru disambungkan langsung bisa dipakai menyimpan. |
 | `GET /api/leads` | Dari Neon bila tersambung; selain itu jatuh kembali ke placeholder dengan `source: 'placeholder'` dan alasannya. Selalu `200`. |
-| `POST /api/leads` | Menambah lead. Nomor HP ganda → `409` (deteksi duplikat PRD §5.1, ditegakkan lewat indeks unik). |
+| `POST /api/leads` | Menambah lead. Nomor HP diseragamkan (`+62…` dan `08…` menuju satu bentuk), skor dijepit ke 0–100, tanggal masuk ditetapkan server memakai jam Jakarta. Nomor ganda → `409` (deteksi duplikat PRD §5.1, ditegakkan lewat indeks unik). |
 | `POST /api/upload` | Multipart ke Vercel Blob. Hanya tipe gambar, maksimum 8 MB. URL-nya dicatat di tabel `assets` — pencatatan itu *best effort*, unggahan yang berhasil tidak dibatalkan hanya karena database sedang mati. |
 | `GET /api/assets` | Peta slot → URL, untuk memulihkan gambar yang pernah diunggah. |
 | `POST /api/leads/analyze` | Analisis lead dengan OpenAI, dibalas sebagai teks mengalir (`text/plain`). |
-| `GET /api/customers` | Dari Neon; jatuh kembali ke placeholder bila kosong atau tidak tersedia. |
+| `GET /api/customers` | Dari Neon; jatuh kembali ke placeholder bila kosong atau tidak tersedia. Menyertakan `writable` — tabel yang masih kosong menampilkan data contoh tetapi tetap bisa diisi, kalau tidak customer pertama tidak akan pernah bisa dimasukkan. |
 | `POST /api/customers` | Tambah customer; NIK ganda → `409`. |
 | `PATCH /api/customers/[id]` | Ubah tahap, status KPR, jadwal follow up, catatan, terbayar, dokumen. |
 | `PATCH /api/leads/[id]` | Ubah tahap, sales, skor, jadwal, catatan, arsip — tiap perubahan tercatat di riwayat. |
@@ -170,12 +170,22 @@ Risiko, Pola yang terlihat, dan Catatan data.
   kelihatan galat.
 
 **Keamanan.** Semua endpoint yang mengubah data menolak permintaan lintas-asal.
-Di atas itu, `POST /api/setup` dan `POST /api/leads` mewajibkan header
-`x-api-key` bila `CRM_API_KEY` diisi. `POST /api/upload` sengaja tidak ikut:
-endpoint itu dipanggil `ImageSlot` dari peramban, yang tidak bisa membawa kunci
-tanpa membocorkannya ke setiap pengunjung — penyalahgunaan ditahan oleh batas
-tipe berkas, batas ukuran 8 MB, dan pola nama slot. Kunci API tidak diwajibkan:
-tanpa kunci aplikasi tetap jalan, dan `/setup` menandainya sebagai peringatan.
+Di atas itu, permintaan yang datang **tanpa** header `Origin` — skrip, curl,
+integrasi lain — wajib membawa `x-api-key` bila `CRM_API_KEY` diisi.
+
+Permintaan dari halaman aplikasi sendiri dikecualikan, dan itu keputusan yang
+disengaja: peramban tidak punya tempat aman untuk memegang kunci tersebut, apa
+pun yang dikirim ke sana bisa dibaca siapa saja yang membuka DevTools. Aturan
+sebelumnya mewajibkannya di semua tempat, dan akibatnya setiap tombol simpan
+mati dengan 401 begitu `CRM_API_KEY` diisi — form "Tambah lead" termasuk. Sama
+alasannya `POST /api/upload` sejak awal hanya memeriksa asal-permintaan;
+penyalahgunaan di sana ditahan batas tipe berkas, batas ukuran 8 MB, dan pola
+nama slot.
+
+Batasnya disebut apa adanya: `Origin` bisa dipalsukan klien non-peramban, jadi
+kunci API menahan pemakaian tak sengaja dan pemindaian otomatis, bukan
+penyerang yang menyusun permintaannya sendiri. Yang menjawab kebutuhan itu
+adalah autentikasi pengguna, yang belum ada.
 
 Aplikasi ini belum punya autentikasi pengguna sama sekali — itu memang keadaan
 Fase 1. Selama belum ada, siapa pun yang bisa membuka situsnya bisa memanggil

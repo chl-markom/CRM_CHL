@@ -9,7 +9,14 @@
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
-import { bulkUpdateHargaTipe, listClusters, listUnitTypes, listUnits, updateUnit } from '@/lib/db';
+import {
+  bulkUpdateHargaTipe,
+  listClusters,
+  listUnitTypes,
+  listUnits,
+  updateUnit,
+  withSchema,
+} from '@/lib/db';
 import { CLUSTERS, KAV_STATUS, UNIT_TYPES } from '@/lib/data';
 import { STATUS_UNIT, type Cluster, type TipeUnit, type Unit } from '@/lib/inventory';
 
@@ -71,7 +78,9 @@ export async function GET() {
     );
   }
   try {
-    const [clusters, tipe, units] = await Promise.all([listClusters(), listUnitTypes(), listUnits()]);
+    const [clusters, tipe, units] = await withSchema(() =>
+      Promise.all([listClusters(), listUnitTypes(), listUnits()]),
+    );
     if (units.length === 0) {
       return NextResponse.json(
         {
@@ -117,7 +126,9 @@ export async function PATCH(req: Request) {
   try {
     // Ubah harga massal per tipe.
     if (typeof b.tipe === 'string' && typeof b.harga === 'number' && b.harga >= 0) {
-      const jumlah = await bulkUpdateHargaTipe(b.tipe, Math.round(b.harga));
+      const tipe = b.tipe;
+      const harga = Math.round(b.harga);
+      const jumlah = await withSchema(() => bulkUpdateHargaTipe(tipe, harga));
       return NextResponse.json({ ok: true, jumlah });
     }
 
@@ -135,7 +146,7 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ ok: false, error: 'Tidak ada kolom yang bisa diubah.' }, { status: 400 });
     }
 
-    const unit = await updateUnit(id, patch);
+    const unit = await withSchema(() => updateUnit(id, patch));
     if (!unit) return NextResponse.json({ ok: false, error: 'Unit tidak ditemukan.' }, { status: 404 });
     return NextResponse.json({ ok: true, unit });
   } catch (e) {

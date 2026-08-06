@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   TAHAP,
   TAHAP_AKTIF,
@@ -58,30 +58,46 @@ export default function CustomerDatabaseScreen() {
   const [rows, setRows] = useState<Customer[]>([]);
   const [source, setSource] = useState<'neon' | 'placeholder' | null>(null);
   const [reason, setReason] = useState<string | null>(null);
+  const [writable, setWritable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saring, setSaring] = useState<Saring>('Semua');
   const [cari, setCari] = useState('');
   const [aktif, setAktif] = useState<Customer | null>(null);
   const [formOpen, setFormOpen] = useState(false);
 
-  useEffect(() => {
-    let live = true;
-    fetch('/api/customers', { cache: 'no-store' })
-      .then((r) => r.json() as Promise<{ customers?: Customer[]; source?: 'neon' | 'placeholder'; reason?: string }>)
-      .then((d) => {
-        if (!live) return;
-        setRows(d.customers ?? []);
-        setSource(d.source ?? null);
-        setReason(d.reason ?? null);
-      })
-      .catch((e: unknown) => live && setReason(e instanceof Error ? e.message : String(e)))
-      .finally(() => live && setLoading(false));
-    return () => {
-      live = false;
-    };
+  const muat = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await fetch('/api/customers', { cache: 'no-store' });
+      const d = (await r.json()) as {
+        customers?: Customer[];
+        source?: 'neon' | 'placeholder';
+        writable?: boolean;
+        reason?: string;
+      };
+      setRows(d.customers ?? []);
+      setSource(d.source ?? null);
+      setWritable(Boolean(d.writable));
+      setReason(d.source === 'neon' ? null : (d.reason ?? null));
+    } catch (e: unknown) {
+      setReason(e instanceof Error ? e.message : String(e));
+      setWritable(false);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const readOnly = source !== 'neon';
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  /**
+   * Yang menentukan boleh-tidaknya menulis adalah database yang menjawab, bukan
+   * baris yang kebetulan sedang tampil. Tabel yang masih kosong menampilkan
+   * data contoh tetapi tetap bisa diisi — kalau tidak, customer pertama tidak
+   * akan pernah bisa dimasukkan.
+   */
+  const readOnly = !writable;
 
   const kpi = useMemo(() => {
     const aktifRows = rows.filter((c) => TAHAP_AKTIF.includes(c.tahap as (typeof TAHAP_AKTIF)[number]));
@@ -359,9 +375,12 @@ export default function CustomerDatabaseScreen() {
           disabled={readOnly}
           onClose={() => setFormOpen(false)}
           onCreated={(c) => {
-            setRows((prev) => [c, ...prev]);
             setFormOpen(false);
             flash(`Customer ${c.nama} ditambahkan`);
+            // Dimuat ulang, bukan disisipkan ke daftar yang sedang tampil: bila
+            // yang tampil masih data contoh, menyisipkan satu baris sungguhan
+            // di antaranya menghasilkan daftar yang separuhnya bohong.
+            void muat();
           }}
         />
       )}

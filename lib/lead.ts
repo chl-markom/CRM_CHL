@@ -25,6 +25,50 @@ export function leadAt(i: number | null | undefined, daftar: Lead[] = LEADS): Le
   };
 }
 
+/**
+ * Menyeragamkan nomor HP sebelum disimpan.
+ *
+ * Deteksi duplikat (PRD §5.1) bersandar pada indeks unik kolom `hp`, dan indeks
+ * itu membandingkan teks apa adanya: `0812-3456-7890`, `+62 812 3456 7890`, dan
+ * `081234567890` adalah tiga baris berbeda bagi Postgres, padahal satu orang
+ * yang sama bagi sales yang meneleponnya. Menyeragamkan di satu tempat sebelum
+ * menulis membuat aturan itu berlaku sungguhan.
+ *
+ * Bentuk bakunya nomor lokal: `08xxxxxxxxxx`. Nomor yang tidak berpola
+ * Indonesia dikembalikan apa adanya (hanya dirapikan spasinya) — lebih baik
+ * menyimpan yang diketik pengguna daripada menebak salah.
+ */
+export function normalisasiHp(v: string): string {
+  const rapi = v.trim().replace(/\s+/g, ' ');
+  const angka = rapi.replace(/\D/g, '');
+  if (!angka) return rapi;
+  if (angka.startsWith('62')) return `0${angka.slice(2)}`;
+  if (angka.startsWith('0')) return angka;
+  // Nomor seluler Indonesia selalu diawali 8 setelah kode negara/nol awalnya;
+  // "81234567890" yang diketik tanpa nol depan adalah salah ketik yang lazim.
+  if (angka.startsWith('8')) return `0${angka}`;
+  return angka;
+}
+
+/** Nomor yang jelas terlalu pendek untuk bisa dihubungi. */
+export function hpTerlaluPendek(hp: string): boolean {
+  return hp.replace(/\D/g, '').length < 7;
+}
+
+/**
+ * Label kolom "Masuk" untuk lead baru — tanggal Jakarta, bukan tanggal server.
+ *
+ * Vercel menjalankan fungsinya di UTC, jadi lead yang masuk pukul 06.00 WIB
+ * akan tercatat tanggal kemarin bila zona waktunya dibiarkan bawaan.
+ */
+export function labelMasuk(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: 'numeric',
+    month: 'short',
+  }).format(now);
+}
+
 export function leadProfile(lead: Lead): { k: string; v: string }[] {
   return [
     { k: 'Telepon / WA', v: lead.hp },

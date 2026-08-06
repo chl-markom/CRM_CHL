@@ -61,6 +61,8 @@ interface AppState {
   /** Sumber lead tunggal untuk seluruh aplikasi. */
   leads: LeadRow[];
   leadsSource: 'neon' | 'placeholder' | null;
+  /** Kenapa yang tampil data contoh — kosong saat lead datang dari Neon. */
+  leadsReason: string | null;
   reloadLeads: () => Promise<void>;
   showPhaseBadges: boolean;
 }
@@ -82,6 +84,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [columns, setColumns] = useState<PipeColumns>(INITIAL_COLUMNS);
   const [leads, setLeads] = useState<LeadRow[]>(LEADS);
   const [leadsSource, setLeadsSource] = useState<'neon' | 'placeholder' | null>(null);
+  const [leadsReason, setLeadsReason] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flash = useCallback((msg: string) => {
@@ -111,14 +114,23 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const reloadLeads = useCallback(async () => {
     try {
       const r = await fetch('/api/leads', { cache: 'no-store' });
-      const d = (await r.json()) as { leads?: LeadRow[]; source?: 'neon' | 'placeholder' };
+      const d = (await r.json()) as {
+        leads?: LeadRow[];
+        source?: 'neon' | 'placeholder';
+        reason?: string;
+      };
       if (d.leads) {
         setLeads(d.leads);
         setLeadsSource(d.source ?? null);
+        // Alasannya ikut disimpan: "data contoh" tanpa sebab membuat pengguna
+        // menebak-nebak, dan yang paling sering ditebak salah justru yang
+        // paling mudah diperbaiki sendiri.
+        setLeadsReason(d.source === 'neon' ? null : (d.reason ?? null));
       }
-    } catch {
+    } catch (e) {
       // Biarkan data placeholder yang sudah terpasang — layar tetap tergambar.
       setLeadsSource('placeholder');
+      setLeadsReason(e instanceof Error ? e.message : String(e));
     }
   }, []);
 
@@ -196,10 +208,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       moveCard,
       leads,
       leadsSource,
+      leadsReason,
       reloadLeads,
       showPhaseBadges: CONFIG.showPhaseBadges,
     }),
-    [role, theme, toast, flash, dash, pipeView, leadMode, setLeadMode, availTab, drawer, kav, dialog, columns, moveCard, leads, leadsSource, reloadLeads],
+    [role, theme, toast, flash, dash, pipeView, leadMode, setLeadMode, availTab, drawer, kav, dialog, columns, moveCard, leads, leadsSource, leadsReason, reloadLeads],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

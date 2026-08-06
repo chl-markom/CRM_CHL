@@ -32,8 +32,14 @@ lewat **Project → Storage**. Setelah menyambungkan, **deploy ulang** — varia
 lingkungan baru hanya ikut pada build berikutnya. Untuk lokal, salin
 [`.env.example`](./.env.example) menjadi `.env.local`.
 
-Sekali saja setelah database tersambung: buka `/setup` → **Siapkan database**
-untuk membuat tabel dan mengisi data contoh. Aman ditekan berulang kali.
+Tabel dibuat sendiri saat data pertama kali dibaca atau disimpan, jadi
+menyambungkan Neon sudah cukup untuk mulai memakai form. Tombol `/setup` →
+**Siapkan database** membuatnya sekarang juga sekaligus mengisi data contoh
+Fase 1; aman ditekan berulang kali.
+
+`CRM_API_KEY` berlaku untuk pemanggil dari luar aplikasi — skrip, curl,
+integrasi lain. Halaman aplikasi sendiri tidak diwajibkan membawanya: peramban
+tidak punya tempat aman untuk menyimpan kunci itu.
 
 ## Dokumentasi
 

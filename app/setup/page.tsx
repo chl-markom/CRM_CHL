@@ -138,12 +138,7 @@ export default function SetupScreen() {
         customerCount?: number;
       };
       if (!r.ok || !d.ok) {
-        setResult(
-          d.error ??
-            (r.status === 401
-              ? 'Ditolak: CRM_API_KEY aktif, jalankan dari terminal dengan header x-api-key.'
-              : `Gagal (${r.status})`),
-        );
+        setResult(d.error ?? `Gagal (${r.status})`);
       } else {
         // Lead dan customer bisa berbeda nasib: deployment yang sudah pernah
         // di-seed sebelum tabel customer ada akan melewati lead tapi mengisi
@@ -175,7 +170,7 @@ export default function SetupScreen() {
       ? (s.database.error ?? 'Tidak bisa terhubung.')
       : s.database.migrated
         ? 'Terhubung dan tabelnya sudah ada.'
-        : 'Terhubung, tapi tabel belum dibuat — tekan “Siapkan database”.';
+        : 'Terhubung. Tabel dibuat sendiri saat data pertama kali dibaca atau disimpan; tombol “Siapkan database” membuatnya sekarang juga sekaligus mengisi data contoh Fase 1.';
 
   const blobTone: Tone = !s?.blob.configured ? 'bad' : s.blob.ok ? 'ok' : 'bad';
   const blobNote = !s?.blob.configured
@@ -186,7 +181,7 @@ export default function SetupScreen() {
 
   const keyTone: Tone = s?.apiKey.configured ? 'ok' : 'warn';
   const keyNote = s?.apiKey.configured
-    ? 'Aktif. /api/setup dan POST /api/leads mewajibkan header x-api-key; unggah gambar dikecualikan karena dipanggil dari peramban.'
+    ? 'Aktif untuk panggilan dari luar aplikasi (skrip, curl, integrasi): endpoint tulis mewajibkan header x-api-key. Permintaan dari halaman aplikasi ini sendiri lolos lewat pemeriksaan asal-permintaan — peramban tidak punya tempat aman untuk menyimpan kunci, dan mewajibkannya di sana hanya akan mematikan setiap tombol simpan.'
     : 'Belum diisi. Endpoint tulis hanya dilindungi pemeriksaan asal-permintaan — cukup untuk uji coba, isi CRM_API_KEY sebelum dipakai sungguhan.';
 
   return (

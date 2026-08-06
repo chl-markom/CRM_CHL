@@ -10,7 +10,7 @@
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
-import { sqlClient } from '@/lib/db';
+import { sqlClient, withSchema } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -47,8 +47,10 @@ export async function GET(req: Request) {
     );
   }
   try {
-    const sql = sqlClient();
-    const rows = (await sql.query(`SELECT * FROM ${t} ORDER BY ${def.urut} LIMIT 500`)) as unknown[];
+    const rows = await withSchema(
+      async () =>
+        (await sqlClient().query(`SELECT * FROM ${t} ORDER BY ${def.urut} LIMIT 500`)) as unknown[],
+    );
     return NextResponse.json({ ok: true, source: 'neon', rows }, { headers });
   } catch (e) {
     return NextResponse.json(
@@ -80,16 +82,18 @@ export async function POST(req: Request) {
   }
 
   try {
-    const sql = sqlClient();
     // `settings` memakai kunci sebagai identitas: menyimpan pengaturan yang
     // sama dua kali harus menimpa, bukan menggandakan.
     const konflik = t === 'settings' ? ' ON CONFLICT (kunci) DO UPDATE SET nilai = EXCLUDED.nilai, updated_at = NOW()' : '';
-    const rows = (await sql.query(
-      `INSERT INTO ${t} (${kolom.join(', ')})
-       VALUES (${kolom.map((_, i) => `$${i + 1}`).join(', ')})${konflik}
-       RETURNING *`,
-      kolom.map((k) => bersih(k, body[k])),
-    )) as unknown[];
+    const rows = await withSchema(
+      async () =>
+        (await sqlClient().query(
+          `INSERT INTO ${t} (${kolom.join(', ')})
+           VALUES (${kolom.map((_, i) => `$${i + 1}`).join(', ')})${konflik}
+           RETURNING *`,
+          kolom.map((k) => bersih(k, body[k])),
+        )) as unknown[],
+    );
     return NextResponse.json({ ok: true, row: rows[0] }, { status: 201 });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -126,12 +130,14 @@ export async function PATCH(req: Request) {
   }
 
   try {
-    const sql = sqlClient();
-    const rows = (await sql.query(
-      `UPDATE ${t} SET ${kolom.map((k, i) => `${k} = $${i + 1}`).join(', ')}
-        WHERE id = $${kolom.length + 1} RETURNING *`,
-      [...kolom.map((k) => bersih(k, body[k])), id],
-    )) as unknown[];
+    const rows = await withSchema(
+      async () =>
+        (await sqlClient().query(
+          `UPDATE ${t} SET ${kolom.map((k, i) => `${k} = $${i + 1}`).join(', ')}
+            WHERE id = $${kolom.length + 1} RETURNING *`,
+          [...kolom.map((k) => bersih(k, body[k])), id],
+        )) as unknown[],
+    );
     if (!rows[0]) return NextResponse.json({ ok: false, error: 'Baris tidak ditemukan.' }, { status: 404 });
     return NextResponse.json({ ok: true, row: rows[0] });
   } catch (e) {

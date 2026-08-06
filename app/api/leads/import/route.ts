@@ -11,7 +11,8 @@
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
-import { insertLead } from '@/lib/db';
+import { ensureSchema, insertLead } from '@/lib/db';
+import { normalisasiHp } from '@/lib/lead';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -48,13 +49,27 @@ export async function POST(req: Request) {
     );
   }
 
+  // Sekali di muka, bukan per baris: seribu baris tidak boleh berarti seribu
+  // kali memeriksa apakah tabelnya sudah ada.
+  try {
+    await ensureSchema();
+  } catch (e) {
+    return NextResponse.json(
+      { ok: false, error: e instanceof Error ? e.message : String(e) },
+      { status: 500 },
+    );
+  }
+
   let masuk = 0;
   const dilewati: string[] = [];
   const gagal: string[] = [];
 
   for (const raw of rows as Record<string, unknown>[]) {
     const nama = teks(raw.nama, 120);
-    const hp = teks(raw.hp, 40);
+    // Nomor diseragamkan seperti di form tambah lead, supaya berkas yang
+    // menulis +62 dan berkas yang menulis 08 tidak menghasilkan dua lead untuk
+    // orang yang sama.
+    const hp = normalisasiHp(teks(raw.hp, 40));
     if (!nama || !hp) {
       gagal.push(`${nama || '(tanpa nama)'} — nama atau nomor HP kosong`);
       continue;

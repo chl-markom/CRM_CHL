@@ -80,7 +80,8 @@ function Dropdown({
 
 export default function AllLeadsScreen() {
   const router = useRouter();
-  const { leadMode, setLeadMode, setDrawer, flash, leads, leadsSource, reloadLeads } = useApp();
+  const { leadMode, setLeadMode, setDrawer, flash, leads, leadsSource, leadsReason, reloadLeads } =
+    useApp();
   const analysis = useLeadAnalysis();
 
   // Daftar lead datang dari app-state supaya Pipeline, Assignment, dan panel
@@ -326,6 +327,27 @@ export default function AllLeadsScreen() {
           </div>
         </div>
       </div>
+
+      {/* Sebab data contoh dipakai disebutkan di layar, sama seperti di Database
+          Customer dan Inventaris — "data contoh" tanpa alasan membuat pengguna
+          menebak, dan tebakan yang salah menghabiskan sore. */}
+      {source === 'placeholder' && leadsReason && (
+        <p
+          style={{
+            fontSize: 12.5,
+            color: MUTED,
+            margin: '0 0 14px',
+            padding: '9px 12px',
+            border: '1px solid var(--color-divider)',
+            background: 'color-mix(in srgb, var(--color-process-yellow) 12%, transparent)',
+          }}
+        >
+          Menampilkan data contoh — {leadsReason}.{' '}
+          <a href="/setup" style={{ color: 'inherit' }}>
+            Buka status layanan
+          </a>
+        </p>
+      )}
 
       <LeadAnalysisPanel state={analysis} />
 
@@ -588,7 +610,8 @@ export default function AllLeadsScreen() {
 
       {formOpen && (
         <LeadForm
-          disabled={readOnly}
+          readOnly={readOnly}
+          reason={leadsReason}
           onClose={() => setFormOpen(false)}
           onCreated={(l) => {
             setFormOpen(false);

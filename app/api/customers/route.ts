@@ -9,7 +9,7 @@
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
-import { insertCustomer, listCustomers } from '@/lib/db';
+import { insertCustomer, listCustomers, withSchema } from '@/lib/db';
 import { CUSTOMERS } from '@/lib/data';
 import { METODE_BAYAR, STATUS_KPR, TAHAP, type Customer } from '@/lib/customer';
 
@@ -27,6 +27,7 @@ export async function GET() {
       {
         ok: true,
         source: 'placeholder',
+        writable: false,
         reason: 'DATABASE_URL belum diisi',
         customers: placeholder(),
       },
@@ -35,26 +36,33 @@ export async function GET() {
   }
 
   try {
-    const customers = await listCustomers();
+    const customers = await withSchema(() => listCustomers());
     // Tabel belum di-seed — data contoh lebih berguna daripada layar kosong,
     // dan penandanya memberi tahu pengguna kenapa.
+    //
+    // `writable` dipisah dari `source` justru untuk keadaan ini: dulu tabel
+    // kosong ikut ditandai "data contoh", layar mengunci dirinya sendiri, dan
+    // customer pertama tidak pernah bisa ditambahkan — kunci yang syarat
+    // lepasnya adalah hal yang dikuncinya.
     if (customers.length === 0) {
       return NextResponse.json(
         {
           ok: true,
           source: 'placeholder',
-          reason: 'Tabel customer masih kosong — jalankan “Siapkan database” di /setup',
+          writable: true,
+          reason: 'tabel customer masih kosong — yang tampil contoh, penambahan tetap tersimpan',
           customers: placeholder(),
         },
         { headers },
       );
     }
-    return NextResponse.json({ ok: true, source: 'neon', customers }, { headers });
+    return NextResponse.json({ ok: true, source: 'neon', writable: true, customers }, { headers });
   } catch (e) {
     return NextResponse.json(
       {
         ok: true,
         source: 'placeholder',
+        writable: false,
         reason: e instanceof Error ? e.message : String(e),
         customers: placeholder(),
       },
@@ -103,34 +111,36 @@ export async function POST(req: Request) {
   }
 
   try {
-    const customer = await insertCustomer({
-      nama,
-      hp,
-      nik: str(b.nik),
-      npwp: str(b.npwp),
-      alamat: str(b.alamat),
-      email: str(b.email),
-      kontakDarurat: str(b.kontakDarurat),
-      pekerjaan: str(b.pekerjaan),
-      perusahaan: str(b.perusahaan),
-      penghasilanBulanan: int(b.penghasilanBulanan),
-      cluster: str(b.cluster),
-      unit: str(b.unit),
-      tipeUnit: str(b.tipeUnit),
-      harga: int(b.harga),
-      metodeBayar: pilih(b.metodeBayar, METODE_BAYAR, 'KPR'),
-      bankKpr: str(b.bankKpr),
-      statusKpr: pilih(b.statusKpr, STATUS_KPR, 'Belum diajukan'),
-      dp: int(b.dp),
-      terbayar: int(b.terbayar),
-      tahap: pilih(b.tahap, TAHAP, 'Booking'),
-      tanggalBooking: tanggal(b.tanggalBooking),
-      tanggalAkad: tanggal(b.tanggalAkad),
-      sales: str(b.sales, '—') || '—',
-      followupBerikutnya: tanggal(b.followupBerikutnya),
-      catatan: str(b.catatan),
-      dokumen: {},
-    });
+    const customer = await withSchema(() =>
+      insertCustomer({
+        nama,
+        hp,
+        nik: str(b.nik),
+        npwp: str(b.npwp),
+        alamat: str(b.alamat),
+        email: str(b.email),
+        kontakDarurat: str(b.kontakDarurat),
+        pekerjaan: str(b.pekerjaan),
+        perusahaan: str(b.perusahaan),
+        penghasilanBulanan: int(b.penghasilanBulanan),
+        cluster: str(b.cluster),
+        unit: str(b.unit),
+        tipeUnit: str(b.tipeUnit),
+        harga: int(b.harga),
+        metodeBayar: pilih(b.metodeBayar, METODE_BAYAR, 'KPR'),
+        bankKpr: str(b.bankKpr),
+        statusKpr: pilih(b.statusKpr, STATUS_KPR, 'Belum diajukan'),
+        dp: int(b.dp),
+        terbayar: int(b.terbayar),
+        tahap: pilih(b.tahap, TAHAP, 'Booking'),
+        tanggalBooking: tanggal(b.tanggalBooking),
+        tanggalAkad: tanggal(b.tanggalAkad),
+        sales: str(b.sales, '—') || '—',
+        followupBerikutnya: tanggal(b.followupBerikutnya),
+        catatan: str(b.catatan),
+        dokumen: {},
+      }),
+    );
 
     // `insertCustomer` mengembalikan null saat NIK sudah terpakai.
     if (!customer) {

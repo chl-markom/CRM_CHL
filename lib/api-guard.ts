@@ -1,14 +1,25 @@
 /**
  * Penjaga endpoint yang mengubah data.
  *
- * Dua lapis, keduanya sengaja longgar supaya deployment yang belum mengisi
- * `CRM_API_KEY` tetap jalan:
+ * Dua lapis, dan urutannya penting:
  *
- * 1. **Kunci API** — bila `CRM_API_KEY` terisi, permintaan wajib membawa header
- *    `x-api-key` yang cocok. Bila belum terisi, permintaan diteruskan tetapi
- *    layar `/setup` menandainya sebagai peringatan.
- * 2. **Asal permintaan** — permintaan lintas-asal ditolak, sehingga endpoint
- *    unggah tidak bisa dipanggil dari situs lain memakai sesi peramban pengguna.
+ * 1. **Asal permintaan** — permintaan lintas-asal ditolak, sehingga endpoint
+ *    tulis tidak bisa dipanggil dari situs lain memakai sesi peramban pengguna.
+ * 2. **Kunci API** — bila `CRM_API_KEY` terisi, permintaan dari *luar* aplikasi
+ *    (skrip, curl, integrasi lain — semuanya tanpa header `Origin`) wajib
+ *    membawa `x-api-key` yang cocok.
+ *
+ * Permintaan yang datang dari halaman aplikasi sendiri sengaja dikecualikan
+ * dari lapis kedua. Peramban tidak punya cara aman untuk memegang kunci itu —
+ * apa pun yang dikirim ke peramban bisa dibaca siapa saja yang membuka
+ * DevTools — jadi mewajibkannya di sana tidak menambah keamanan, hanya
+ * mematikan setiap tombol simpan begitu `CRM_API_KEY` diisi. Itulah yang
+ * sebelumnya terjadi: form "Tambah lead" membalas 401 tanpa jalan keluar.
+ *
+ * Batasnya jujur disebut di sini: `Origin` bisa dipalsukan klien non-peramban,
+ * jadi kunci API melindungi dari pemakaian tak sengaja dan pemindaian otomatis,
+ * bukan dari penyerang yang sengaja menyusun permintaannya sendiri. Kontrol
+ * akses per-pengguna adalah pekerjaan autentikasi, yang belum ada di Fase 1.
  */
 
 import { appApiKey } from './env';
@@ -50,9 +61,16 @@ export function checkSameOrigin(req: Request): GuardResult {
   return { ok: false, status: 403, message: 'Permintaan lintas-asal ditolak.' };
 }
 
-/** Kedua pemeriksaan sekaligus; mengembalikan kegagalan pertama. */
+/**
+ * Kedua pemeriksaan sekaligus; mengembalikan kegagalan pertama.
+ *
+ * Permintaan dengan `Origin` yang cocok berarti datang dari halaman aplikasi
+ * ini — lolos tanpa kunci. Yang tanpa `Origin` sama sekali (curl, cron, skrip)
+ * tetap harus membawa `x-api-key` bila `CRM_API_KEY` diisi.
+ */
 export function guard(req: Request): GuardResult {
   const origin = checkSameOrigin(req);
   if (!origin.ok) return origin;
+  if (req.headers.get('origin')) return { ok: true };
   return checkApiKey(req);
 }

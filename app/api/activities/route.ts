@@ -8,7 +8,7 @@
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
-import { insertActivity, listActivities, updateLead } from '@/lib/db';
+import { insertActivity, listActivities, updateLead, withSchema } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,13 +63,15 @@ export async function POST(req: Request) {
   }
 
   try {
-    const activity = await insertActivity({
-      leadId,
-      customerId,
-      tipe: (TIPE as readonly string[]).includes(String(b.tipe)) ? String(b.tipe) : 'Catatan',
-      ringkasan: ringkasan.slice(0, 500),
-      oleh: typeof b.oleh === 'string' ? b.oleh : '—',
-    });
+    const activity = await withSchema(() =>
+      insertActivity({
+        leadId,
+        customerId,
+        tipe: (TIPE as readonly string[]).includes(String(b.tipe)) ? String(b.tipe) : 'Catatan',
+        ringkasan: ringkasan.slice(0, 500),
+        oleh: typeof b.oleh === 'string' ? b.oleh : '—',
+      }),
+    );
 
     // Mencatat hasil dan menjadwalkan follow up berikutnya adalah satu gerakan
     // di layar Follow Up, jadi keduanya diselesaikan dalam satu permintaan —
