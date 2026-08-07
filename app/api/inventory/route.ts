@@ -8,6 +8,7 @@
 
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
+import { jejak, wajibBisa, wajibMasuk } from '@/lib/penjaga';
 import { hasDatabase } from '@/lib/env';
 import {
   bulkUpdateHargaTipe,
@@ -111,6 +112,8 @@ export async function PATCH(req: Request) {
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }
+  const boleh = await wajibBisa('input_stok', 'Mengubah stok unit');
+  if (!boleh.ok) return boleh.balas!;
   if (!hasDatabase()) {
     return NextResponse.json({ ok: false, error: 'DATABASE_URL belum diisi.' }, { status: 503 });
   }

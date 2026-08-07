@@ -25,6 +25,7 @@ import { guard } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
 import { cairkan, jalankanSla, keadaanSla } from '@/lib/sla-engine';
 import { SLA_BAWAAN } from '@/lib/sla';
+import { jejak, wajibBisa, wajibMasuk } from '@/lib/penjaga';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -79,6 +80,9 @@ export async function GET(req: Request) {
 
   if (!hasDatabase()) return tanpaDatabase('DATABASE_URL belum diisi');
 
+  const masuk = await wajibMasuk();
+  if (!masuk.ok) return masuk.balas!;
+
   try {
     const keadaan = await keadaanSla();
     return NextResponse.json({ ok: true, source: 'neon', ...keadaan }, { headers });
@@ -105,12 +109,17 @@ export async function POST(req: Request) {
   const aksi = typeof b.aksi === 'string' ? b.aksi : 'jalankan';
 
   if (aksi === 'cairkan') {
+    // Mencairkan pembekuan adalah wewenang supervisor ke atas — pembekuan yang
+    // bisa dicairkan sendiri oleh yang dibekukan bukan pembekuan.
+    const boleh = await wajibBisa('freeze_sales', 'Mencairkan pembekuan akun');
+    if (!boleh.ok) return boleh.balas!;
     const sales = typeof b.sales === 'string' ? b.sales.trim() : '';
     if (!sales) {
       return NextResponse.json({ ok: false, error: 'Nama sales wajib diisi.' }, { status: 400 });
     }
     try {
-      const jumlah = await cairkan(sales, typeof b.oleh === 'string' ? b.oleh : 'Supervisor');
+      const jumlah = await cairkan(sales, boleh.akun?.nama ?? (typeof b.oleh === 'string' ? b.oleh : 'Supervisor'));
+      await jejak(boleh.akun, 'pembekuan-dicairkan', sales, { jumlah });
       return NextResponse.json({ ok: true, sales, jumlah });
     } catch (e) {
       return NextResponse.json(
@@ -123,6 +132,12 @@ export async function POST(req: Request) {
   if (aksi !== 'jalankan') {
     return NextResponse.json({ ok: false, error: 'Aksi tidak dikenali.' }, { status: 400 });
   }
+  // Sapuan itu sendiri tidak mengubah apa pun atas kehendak pemanggilnya — ia
+  // hanya menjalankan aturan yang sudah ditetapkan — tetapi tetap menuntut sesi:
+  // tanpa itu, siapa pun di internet bisa memaksa mesinnya berjalan sesering
+  // yang ia mau.
+  const masuk = await wajibMasuk();
+  if (!masuk.ok) return masuk.balas!;
   return sapu();
 }
 

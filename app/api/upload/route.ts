@@ -15,6 +15,7 @@ import { checkSameOrigin } from '@/lib/api-guard';
 import { hasBlob, hasDatabase } from '@/lib/env';
 import { ALLOWED_TYPES, MAX_UPLOAD_BYTES, putImage } from '@/lib/blob';
 import { saveAsset, withSchema } from '@/lib/db';
+import { wajibBisa } from '@/lib/penjaga';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +23,9 @@ export const dynamic = 'force-dynamic';
 const SLOT_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 export async function POST(req: Request) {
+  // Unggahan gambar dipakai siteplan dan foto cluster — kewenangan manager.
+  const boleh = await wajibBisa('kelola_siteplan', 'Mengunggah gambar');
+  if (!boleh.ok) return boleh.balas!;
   // Sengaja hanya pemeriksaan asal-permintaan, bukan kunci API: endpoint ini
   // dipanggil `ImageSlot` dari peramban, yang tidak bisa membawa `CRM_API_KEY`
   // tanpa membocorkannya ke setiap pengunjung. Penyalahgunaan ditahan oleh

@@ -46,11 +46,16 @@ tersendiri — persis seperti pada mockup.
 - `lib/env.ts` — pembacaan variabel lingkungan beserta aliasnya.
 - `lib/db.ts` — klien Neon, skema, kueri, dan uji koneksi.
 - `lib/blob.ts` — unggahan ke Vercel Blob dan uji koneksi.
-- `lib/api-guard.ts` — penjaga endpoint yang mengubah data.
+- `lib/api-guard.ts` — penjaga asal-permintaan dan kunci API.
+- `lib/auth.ts` — peran, kemampuan, dan cakupan data (dipakai server & layar).
+- `lib/sandi.ts` — scrypt, token sesi, dan kata sandi awal.
+- `lib/sesi.ts` — cookie sesi dan pembacaannya di server.
+- `lib/penjaga.ts` — penjaga endpoint berdasarkan peran, plus penulisan jejak audit.
+- `lib/akun.tsx` — akun yang sedang masuk, dibaca sekali untuk seluruh layar.
 - `lib/sla.ts` — ambang SLA respons, hitungan menit, dan urutan giliran sales (dipakai server & layar).
 - `lib/sla-engine.ts` — satu sapuan penuh: pindahkan, catat pelanggaran, bekukan.
 - `lib/use-sla.ts` — notifikasi SLA, diturunkan sekali untuk lonceng dan layar Notifications.
-- `app/api/` — `health`, `setup`, `leads`, `upload`, `assets`, `sla`.
+- `app/api/` — `health`, `setup`, `leads`, `upload`, `assets`, `sla`, `auth`, `akun`.
 - `vercel.json` — jadwal cron yang menjalankan mesin SLA tiap menit.
 
 ## Layanan
@@ -149,15 +154,164 @@ validasinya berubah. Kolom yang boleh ditulis dibatasi daftar putih per tabel.
 
 **Dua hal yang tercatat tapi belum berjalan sendiri**, dan disebutkan
 terang-terangan di layarnya masing-masing: aturan **Automation** tersimpan dan
-bisa dinyalakan tetapi belum ada yang menjalankannya, dan **peran pengguna**
-masih catatan karena aplikasi ini belum punya autentikasi. Menampilkan keduanya
+bisa dinyalakan tetapi belum ada yang menjalankannya. Menampilkannya
 seolah-olah sudah aktif akan menyesatkan.
+
+**Peran pengguna sudah bukan catatan.** Ia menentukan apa yang bisa dibuka dan
+apa yang ditolak server — lihat bagian autentikasi di atas.
 
 Satu aturan otomatis kini benar-benar berjalan, dan sengaja tidak lewat layar
 Automation: **SLA respons lead** — pemindahan ke sales berikutnya dan pembekuan
 akun. Ia punya penjadwalnya sendiri (`vercel.json` + pemicu dari tab yang
 terbuka) dan ambangnya di layar Settings; menaruhnya di antara aturan yang belum
 jalan hanya akan mengaburkan mana yang aktif dan mana yang tidak.
+
+## Autentikasi, peran, dan jejak audit
+
+Aplikasi ini kini punya akun. Sebelumnya siapa pun yang tahu alamatnya bisa
+membuka setiap layar dan memanggil setiap endpoint; peran di User Management
+hanya catatan. Sekarang peran menentukan **apa yang bisa dilakukan** dan **data
+siapa yang terkirim**.
+
+### Lima peran
+
+Empat tingkat berurut, ditambah admin yang berdiri **di samping** tangga:
+
+| Peran | Yang ditambahkan atas tingkat di bawahnya |
+| --- | --- |
+| Sales | Input data konsumen, ekspor CSV, laporan dirinya, lead miliknya |
+| Supervisor | Lihat lead satu tim, assign sales, freeze & cairkan sales |
+| Manager | Seluruh cluster, assign supervisor ke cluster, stok, siteplan, harga, ambang SLA, kelola akun sales & supervisor |
+| CEO | Kelola akun manager, kelola akun CEO & admin, lihat jejak audit |
+| **Admin** | Seluruh kemampuan — setingkat CEO — tetapi **bukan bagian hierarki penjualan** |
+
+**Hak menumpuk ke atas dan itu dihitung, bukan ditulis ulang per peran**
+(`bangunHak()` di `lib/auth.ts`). Daftar yang disalin empat kali pasti berbeda
+isi setelah beberapa bulan, dan yang dibaca orang biasanya yang salah.
+
+**Admin tidak menerima lead dan tidak dihitung dalam laporan pencapaian.** Kalau
+ikut, angka penjualan tim akan bergeser setiap kali seseorang memperbaiki data
+lewat akun teknis. Setiap tindakannya tercatat di `audit_log`.
+
+**Satu pengecualian yang disengaja pada aturan menumpuk:** mengelola akun
+dibatasi pada tingkat *di bawahnya*. Manager mengelola sales dan supervisor
+tetapi tidak sesama manager; admin mengelola semuanya kecuali sesama admin.
+Tanpa itu, seorang manager bisa menonaktifkan manager lain — dan itu bukan
+hierarki, melainkan lingkaran. Aturan yang sama menjaga akun teknis tidak bisa
+memperbanyak dirinya sendiri.
+
+### Yang menjaga, dan di mana
+
+| Lapis | Berkas | Menjawab |
+| --- | --- | --- |
+| Asal permintaan & kunci API | `lib/api-guard.ts` | "Dari mana permintaan ini?" |
+| Sesi & peran | `lib/penjaga.ts` | "Siapa pengirimnya, dan boleh apa dia?" |
+
+Keduanya dipakai berurutan. Penjagaan sungguhan ada di **server**;
+`lib/akun.tsx` di peramban hanya menyembunyikan tombol yang tidak berhak
+ditekan, dan itu bukan pembatasan akses — apa pun yang dipegang peramban bisa
+diubah siapa saja yang membuka DevTools.
+
+### Kata sandi dan sesi
+
+- **`scrypt` bawaan Node**, bukan pustaka pihak ketiga: sudah ada di setiap
+  runtime yang menjalankan aplikasi ini, dirancang khusus untuk kata sandi, dan
+  tidak menambah dependensi yang harus diikuti versinya bertahun-tahun.
+- **Yang dikirim ke peramban hanya token acak**; yang disimpan di `sessions`
+  hanya sidik SHA-256-nya. Bocornya isi tabel sesi karena itu tidak langsung
+  berarti bocornya sesi yang bisa dipakai masuk.
+- **Cookie `HttpOnly`, `SameSite=Lax`, `Secure` di produksi.** Tidak ada peran,
+  id, atau hak akses yang dititipkan ke peramban.
+- **Mengganti kata sandi menghapus seluruh sesi** akun itu. Kata sandi yang
+  diganti karena diduga bocor tidak menutup apa pun bila sesi yang telanjur
+  terbuka tetap berjalan.
+- **Menonaktifkan akun memutus sesinya seketika**, bukan menunggu kedaluwarsa —
+  akses yang dicabut hari ini tidak boleh berlaku dua minggu lagi.
+- **Kata sandi awal dibangkitkan server** dan ditampilkan **sekali** setelah akun
+  dibuat. Kata sandi yang ditentukan pembuatnya cenderung dipakai ulang untuk
+  semua orang yang ia buat.
+- **Email dibandingkan tanpa memandang besar-kecil huruf** (indeks unik atas
+  `LOWER(email)`): dua akun untuk satu orang adalah cara tercepat kehilangan
+  jejak siapa melakukan apa.
+- **Masuk yang gagal dijawab sama** untuk email asing dan kata sandi salah, dan
+  kata sandi tetap diperiksa walau akunnya tidak ada — pesan yang berbeda, atau
+  balasan yang lebih cepat, memberi tahu penebak mana alamat yang terdaftar.
+
+### Akun pertama
+
+Akun hanya bisa dibuat akun lain, sementara yang pertama belum punya siapa pun di
+atasnya. Jalan keluarnya: `POST /api/auth {aksi:'akun-pertama'}` **hanya terbuka
+selama belum ada satu pun akun berkata sandi**, dan perannya selalu CEO — bukan
+pilihan pemanggil — supaya jendela sempit itu tidak bisa dipakai membuat apa pun
+selain yang dibutuhkan untuk memulai. `POST /api/setup` mengikuti aturan yang
+sama.
+
+Data contoh dari "Siapkan database" dibuat **tanpa kata sandi**, jadi tidak satu
+pun bisa dipakai masuk: akun contoh berkata sandi yang bisa ditebak jauh lebih
+berbahaya daripada daftar pengguna yang masih kosong.
+
+### Migrasi peran lama
+
+Nilai `peran` lama diseragamkan ke kunci baru; yang tidak dikenali jatuh ke
+**peran terendah**. Satu hal disengaja dan penting: label lama `Admin` — milik
+baris "Admin Penjualan", staf back office — **tidak** dipetakan ke `admin`
+teknis. Meloloskannya akan mengubah satu staf administrasi menjadi pemegang
+kewenangan setingkat CEO pada saat migrasi berjalan, tanpa seorang pun
+memutuskannya.
+
+### Mode peragaan
+
+Tanpa `DATABASE_URL` tidak ada tempat menyimpan akun, jadi tidak ada yang bisa
+masuk. Aplikasi tetap berjalan seperti Fase 1 — seluruh layar memakai data
+contoh — dan penjagaan peran ikut istirahat karena tidak ada data sungguhan yang
+bisa dirugikan. Begitu `DATABASE_URL` terisi, keadaan itu berakhir: sejak saat
+itu setiap endpoint menuntut sesi yang sah.
+
+Bila database **terisi tetapi tidak menjawab**, jawabannya "belum masuk", bukan
+"sudah masuk" — dan layar masuk menyebut databasenya tidak terhubung alih-alih
+menawarkan pembuatan akun pertama, karena akunnya mungkin sudah ada dan hanya
+tidak terbaca dari sana.
+
+### Endpoint
+
+| Endpoint | Menuntut |
+| --- | --- |
+| `GET /api/auth` | — (menjawab siapa yang masuk) |
+| `POST /api/auth` | masuk · keluar · ganti sandi · akun pertama |
+| `GET/POST/PATCH /api/akun` | wewenang atas peran sasaran; menaikkan peran menuntut wewenang atas peran **lama dan barunya** |
+| `POST /api/leads`, `/api/leads/import` | `input_konsumen` |
+| `PATCH /api/leads/[id]` | `assign_lead` bila memindahkan sales, selain itu cukup sesi |
+| `POST /api/leads/bulk` | `assign_lead` |
+| `PATCH /api/inventory` | `input_stok` |
+| `POST/PATCH /api/customers` | `input_konsumen` |
+| `POST /api/upload` | `kelola_siteplan` |
+| `/api/ops?tabel=settings\|automations` | `ubah_sla` |
+| `POST /api/sla {cairkan}` | `freeze_sales` |
+| `POST /api/setup` | `input_stok`, kecuali saat belum ada akun sama sekali |
+
+`?tabel=users` **dihapus dari `/api/ops`**. Endpoint itu dulu menerima perubahan
+kolom `peran` dari siapa pun yang bisa memanggilnya; selama belum ada
+autentikasi hal itu tidak berarti apa-apa, tetapi begitu peran menentukan
+kewenangan, endpoint yang membiarkan siapa saja menuliskan `peran = 'ceo'`
+adalah seluruh hierarkinya sekaligus.
+
+### Jejak audit
+
+`audit_log` mencatat masuk, gagal masuk, keluar, pembuatan dan perubahan akun,
+reset kata sandi, perubahan pengaturan, dan pencairan pembekuan. Nama serta peran
+pelakunya **disalin apa adanya**, bukan hanya `user_id`: akun bisa dihapus, dan
+riwayat yang berubah menjadi "—" saat pelakunya dihapus adalah riwayat yang gagal
+pada satu-satunya saat ia dibutuhkan. Pencatatannya *best effort* — pekerjaan
+utamanya sudah tersimpan, dan menggagalkan permintaan yang berhasil hanya karena
+barisnya gagal ditulis akan melaporkan kegagalan atas pekerjaan yang selesai.
+
+### Yang belum dikerjakan
+
+Peran sudah menentukan **apa yang boleh dilakukan**. Yang belum: **cakupan data**
+— sales masih menerima seluruh lead dari `GET /api/leads`, bukan hanya miliknya.
+`cakupanLead()` di `lib/auth.ts` sudah menyatakan aturannya (`sendiri` / `tim` /
+`semua`); yang belum adalah kueri yang menyaring menurut aturan itu. Itu langkah
+berikutnya, dan disebut di sini supaya tidak dikira sudah selesai.
 
 ## SLA respons: pemindahan lead & pembekuan akun
 
@@ -303,9 +457,10 @@ kunci API menahan pemakaian tak sengaja dan pemindaian otomatis, bukan
 penyerang yang menyusun permintaannya sendiri. Yang menjawab kebutuhan itu
 adalah autentikasi pengguna, yang belum ada.
 
-Aplikasi ini belum punya autentikasi pengguna sama sekali — itu memang keadaan
-Fase 1. Selama belum ada, siapa pun yang bisa membuka situsnya bisa memanggil
-endpoint unggah dari halamannya sendiri.
+Sejak autentikasi dipasang, keadaan itu berubah: unggahan menuntut sesi dengan
+kemampuan `kelola_siteplan`, dan endpoint yang mengubah data menuntut sesi yang
+sah. Kunci API tetap ada untuk pemanggil di luar peramban — skrip, cron,
+integrasi lain — yang memang tidak punya sesi.
 
 ## Database Customer
 

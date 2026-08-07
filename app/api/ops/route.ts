@@ -11,20 +11,50 @@ import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
 import { sqlClient, withSchema } from '@/lib/db';
+import type { Kemampuan } from '@/lib/auth';
+import { jejak, wajibBisa, wajibMasuk } from '@/lib/penjaga';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-/** Kolom yang boleh ditulis per tabel — daftar putih, bukan apa pun dari body. */
-const TABEL: Record<string, { kolom: string[]; urut: string }> = {
+/**
+ * Kolom yang boleh ditulis per tabel — daftar putih, bukan apa pun dari body —
+ * beserta kemampuan yang dituntut untuk menulisnya.
+ *
+ * `users` **tidak lagi di sini**. Endpoint ini dulu menerima perubahan kolom
+ * `peran` dari siapa pun yang bisa memanggilnya; selama belum ada autentikasi
+ * itu tidak berarti apa-apa, tetapi begitu peran menentukan kewenangan, sebuah
+ * endpoint yang membiarkan siapa saja menuliskan `peran = 'ceo'` adalah seluruh
+ * hierarkinya sekaligus. Pengelolaan akun pindah ke `/api/akun`, yang tahu
+ * siapa pemanggilnya.
+ */
+const TABEL: Record<string, { kolom: string[]; urut: string; tulis: Kemampuan; apa: string }> = {
   tasks: {
     kolom: ['jenis', 'judul', 'catatan', 'jatuh_tempo', 'waktu', 'lokasi', 'pemilik', 'prioritas', 'selesai'],
     urut: 'selesai ASC, jatuh_tempo ASC NULLS LAST, id DESC',
+    tulis: 'input_konsumen',
+    apa: 'Mengubah tugas',
   },
-  users: { kolom: ['nama', 'email', 'peran', 'tim', 'telepon', 'aktif'], urut: 'aktif DESC, nama ASC' },
-  settings: { kolom: ['kunci', 'nilai'], urut: 'kunci ASC' },
-  campaigns: { kolom: ['nama', 'kanal', 'mulai', 'selesai', 'anggaran', 'status', 'catatan'], urut: 'id DESC' },
-  automations: { kolom: ['nama', 'pemicu', 'tindakan', 'aktif', 'catatan'], urut: 'id DESC' },
+  settings: {
+    kolom: ['kunci', 'nilai'],
+    urut: 'kunci ASC',
+    // Pengaturan memuat ambang SLA — yang menentukan kapan lead berpindah dan
+    // kapan akun dibekukan. Itu kewenangan manager ke atas.
+    tulis: 'ubah_sla',
+    apa: 'Mengubah pengaturan aplikasi',
+  },
+  campaigns: {
+    kolom: ['nama', 'kanal', 'mulai', 'selesai', 'anggaran', 'status', 'catatan'],
+    urut: 'id DESC',
+    tulis: 'lihat_semua_cluster',
+    apa: 'Mengubah campaign',
+  },
+  automations: {
+    kolom: ['nama', 'pemicu', 'tindakan', 'aktif', 'catatan'],
+    urut: 'id DESC',
+    tulis: 'ubah_sla',
+    apa: 'Mengubah aturan otomatis',
+  },
 };
 
 const namaTabel = (req: Request) => new URL(req.url).searchParams.get('tabel') ?? '';
@@ -40,6 +70,10 @@ export async function GET(req: Request) {
   const def = TABEL[t];
   const headers = { 'cache-control': 'no-store' };
   if (!def) return NextResponse.json({ ok: false, error: 'Tabel tidak dikenal.' }, { status: 400 });
+  // Membacanya pun menuntut sesi: daftar tugas dan pengaturan aplikasi bukan
+  // data publik, dan dulu keduanya bisa diambil siapa saja yang tahu URL-nya.
+  const masuk = await wajibMasuk();
+  if (!masuk.ok) return masuk.balas!;
   if (!hasDatabase()) {
     return NextResponse.json(
       { ok: true, source: 'placeholder', reason: 'DATABASE_URL belum diisi', rows: [] },
@@ -67,6 +101,8 @@ export async function POST(req: Request) {
   const t = namaTabel(req);
   const def = TABEL[t];
   if (!def) return NextResponse.json({ ok: false, error: 'Tabel tidak dikenal.' }, { status: 400 });
+  const boleh = await wajibBisa(def.tulis, def.apa);
+  if (!boleh.ok) return boleh.balas!;
   if (!hasDatabase()) return NextResponse.json({ ok: false, error: 'DATABASE_URL belum diisi.' }, { status: 503 });
 
   let body: Record<string, unknown>;
@@ -94,6 +130,9 @@ export async function POST(req: Request) {
           kolom.map((k) => bersih(k, body[k])),
         )) as unknown[],
     );
+    if (t === 'settings' || t === 'automations') {
+      await jejak(boleh.akun, `${t}-disimpan`, String(body.kunci ?? body.nama ?? ''), body);
+    }
     return NextResponse.json({ ok: true, row: rows[0] }, { status: 201 });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -111,6 +150,8 @@ export async function PATCH(req: Request) {
   const t = namaTabel(req);
   const def = TABEL[t];
   if (!def) return NextResponse.json({ ok: false, error: 'Tabel tidak dikenal.' }, { status: 400 });
+  const boleh = await wajibBisa(def.tulis, def.apa);
+  if (!boleh.ok) return boleh.balas!;
   if (!hasDatabase()) return NextResponse.json({ ok: false, error: 'DATABASE_URL belum diisi.' }, { status: 503 });
 
   let body: Record<string, unknown>;
@@ -139,6 +180,9 @@ export async function PATCH(req: Request) {
         )) as unknown[],
     );
     if (!rows[0]) return NextResponse.json({ ok: false, error: 'Baris tidak ditemukan.' }, { status: 404 });
+    if (t === 'settings' || t === 'automations') {
+      await jejak(boleh.akun, `${t}-diubah`, String(id), body);
+    }
     return NextResponse.json({ ok: true, row: rows[0] });
   } catch (e) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });

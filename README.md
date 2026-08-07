@@ -25,7 +25,7 @@ layar itu menguji koneksi sungguhan, bukan sekadar mengecek variabel terisi.
 | Neon (Postgres) | `DATABASE_URL` | Tabel `leads` dan `assets` |
 | Vercel Blob | `BLOB_READ_WRITE_TOKEN` | Gambar siteplan & foto cluster |
 | OpenAI | `OPENAI_API_KEY` | Tombol “Analisis dengan AI” di All Leads |
-| Kunci API | `CRM_API_KEY` | Melindungi endpoint yang mengubah data |
+| Kunci API | `CRM_API_KEY` | Melindungi endpoint dari pemanggil non-peramban |
 
 Di Vercel, dua yang pertama terisi otomatis saat Neon dan Blob disambungkan
 lewat **Project → Storage**. Setelah menyambungkan, **deploy ulang** — variabel
@@ -40,6 +40,21 @@ Fase 1; aman ditekan berulang kali.
 `CRM_API_KEY` berlaku untuk pemanggil dari luar aplikasi — skrip, curl,
 integrasi lain. Halaman aplikasi sendiri tidak diwajibkan membawanya: peramban
 tidak punya tempat aman untuk menyimpan kunci itu.
+
+## Masuk & peran
+
+Aplikasi ini punya akun. Buka aplikasinya: kalau belum ada satu pun akun, layar
+masuk menawarkan pembuatan **akun CEO pertama** — dari sana seluruh akun lain
+dibuat lewat **User Management**.
+
+Lima peran: **sales** → **supervisor** → **manager** → **CEO**, ditambah
+**admin** untuk penanganan masalah (kewenangan setingkat CEO, di luar hierarki
+penjualan, setiap tindakannya tercatat). Hak menumpuk ke atas; mengelola akun
+dibatasi pada tingkat di bawahnya.
+
+Tanpa `DATABASE_URL` aplikasi berjalan dalam **mode peragaan** seperti Fase 1 —
+tanpa akun, memakai data contoh. Rinciannya di
+[`IMPLEMENTATION.md`](./IMPLEMENTATION.md#autentikasi-peran-dan-jejak-audit).
 
 ## SLA respons lead
 

@@ -5,6 +5,7 @@ import '@phosphor-icons/web/duotone';
 import './broadsheet.css';
 import './globals.css';
 import { AppStateProvider } from '@/lib/app-state';
+import { AkunProvider } from '@/lib/akun';
 import AppShell from '@/components/AppShell';
 
 /**
@@ -29,9 +30,14 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="id" className={sourceSerif.variable}>
       <body>
-        <AppStateProvider>
-          <AppShell>{children}</AppShell>
-        </AppStateProvider>
+        {/* Akun dibaca di lapisan terluar: AppShell memakainya untuk memutuskan
+            menggambar aplikasi atau layar masuk, dan app-state memakainya untuk
+            mengetahui siapa yang mencatat aktivitas. */}
+        <AkunProvider>
+          <AppStateProvider>
+            <AppShell>{children}</AppShell>
+          </AppStateProvider>
+        </AkunProvider>
       </body>
     </html>
   );

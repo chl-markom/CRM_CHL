@@ -11,6 +11,7 @@
 
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
+import { wajibBisa, wajibMasuk } from '@/lib/penjaga';
 import { hasDatabase } from '@/lib/env';
 import { insertActivity, listActivities, tandaiDirespon, updateLead, type LeadPatch } from '@/lib/db';
 import { tolakanBeku } from '@/lib/sla-engine';
@@ -39,6 +40,14 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }
+  // Memindahkan lead ke sales lain adalah wewenang supervisor ke atas;
+  // mengubah tahap dan catatannya adalah pekerjaan sales atas leadnya sendiri.
+  const bodyAwal = (await req.clone().json().catch(() => ({}))) as Record<string, unknown>;
+  const gantiSales = typeof bodyAwal.sales === 'string' && bodyAwal.sales.trim().length > 0;
+  const boleh = gantiSales
+    ? await wajibBisa('assign_lead', 'Memindahkan lead ke sales lain')
+    : await wajibMasuk();
+  if (!boleh.ok) return boleh.balas!;
   if (!hasDatabase()) {
     return NextResponse.json({ ok: false, error: 'DATABASE_URL belum diisi.' }, { status: 503 });
   }

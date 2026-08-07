@@ -17,6 +17,7 @@ import { CLUSTERS, CUSTOMERS, KAV_STATUS, LEADS, SALES_NAMES, UNIT_TYPES, type L
 import type { Customer, DokumenMap } from './customer';
 import type { Cluster, TipeUnit, Unit } from './inventory';
 import { TAHAP_SELESAI } from './sla';
+import { peranDari, type Akun } from './auth';
 
 export class DatabaseNotConfiguredError extends Error {
   constructor() {
@@ -234,12 +235,72 @@ const SCHEMA: string[] = [
      id         SERIAL PRIMARY KEY,
      nama       TEXT NOT NULL,
      email      TEXT NOT NULL UNIQUE,
-     peran      TEXT NOT NULL DEFAULT 'Sales Executive',
+     peran      TEXT NOT NULL DEFAULT 'sales',
      tim        TEXT NOT NULL DEFAULT '',
      telepon    TEXT NOT NULL DEFAULT '',
      aktif      BOOLEAN NOT NULL DEFAULT TRUE,
      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  // — akun & sesi —
+  // Ditambahkan lewat ALTER karena tabel penggunanya sudah beredar.
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS sandi_hash TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS cluster TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS harus_ganti_sandi BOOLEAN NOT NULL DEFAULT TRUE`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS terakhir_masuk TIMESTAMPTZ`,
+  // Email dibandingkan tanpa memandang besar-kecil huruf: orang mengetikkan
+  // alamatnya dengan cara yang berbeda-beda, dan dua akun untuk satu orang
+  // adalah cara tercepat kehilangan jejak siapa melakukan apa.
+  `CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_key ON users (LOWER(email))`,
+  // Peran lama diseragamkan ke kunci baru. Yang tidak dikenali sengaja jatuh ke
+  // peran terendah — baris lama tidak boleh diam-diam memperoleh kewenangan
+  // yang tidak pernah diberikan kepadanya.
+  //
+  // `admin` sengaja **tidak** ikut dikenali di sini, dan itu bukan kelalaian.
+  // Seed lama membuat baris "Admin Penjualan" berperan `Admin` — sebutan untuk
+  // staf back office, bukan akun teknis. Meloloskannya lewat pencocokan huruf
+  // kecil akan mengubah satu staf administrasi menjadi pemegang kewenangan
+  // setingkat CEO pada saat migrasi berjalan, tanpa seorang pun memutuskannya.
+  // Akun admin harus dibuat dengan sengaja, dari layar akun, oleh CEO.
+  `UPDATE users SET peran = CASE
+      WHEN peran IN ('sales','supervisor','manager','ceo','admin') THEN peran
+      WHEN LOWER(peran) LIKE '%supervisor%' THEN 'supervisor'
+      WHEN LOWER(peran) LIKE '%manaj%' OR LOWER(peran) LIKE '%manager%' THEN 'manager'
+      WHEN LOWER(peran) LIKE '%direk%' OR LOWER(peran) LIKE '%ceo%' THEN 'ceo'
+      ELSE 'sales' END
+    WHERE peran NOT IN ('sales','supervisor','manager','ceo','admin')`,
+  // Sesi. Yang disimpan hanya sidik tokennya, bukan tokennya sendiri: bocornya
+  // isi tabel ini karena itu tidak langsung berarti sesi yang bisa dipakai masuk.
+  `CREATE TABLE IF NOT EXISTS sessions (
+     id          SERIAL PRIMARY KEY,
+     token_hash  TEXT NOT NULL UNIQUE,
+     user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     ip          TEXT NOT NULL DEFAULT '',
+     peramban    TEXT NOT NULL DEFAULT '',
+     kedaluwarsa TIMESTAMPTZ NOT NULL,
+     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions (user_id)`,
+  `CREATE INDEX IF NOT EXISTS sessions_kedaluwarsa_idx ON sessions (kedaluwarsa)`,
+  // Jejak audit. Akun berkewenangan penuh tanpa jejak adalah lubang yang tidak
+  // bisa ditutup belakangan: setelah sesuatu berubah tanpa sebab yang jelas,
+  // tidak ada lagi cara mengetahui siapa yang mengubahnya.
+  //
+  // `oleh` dan `peran` disalin apa adanya, bukan hanya `user_id`: akun bisa
+  // dihapus, dan riwayat yang berubah menjadi "—" saat pelakunya dihapus adalah
+  // riwayat yang gagal pada satu-satunya saat ia dibutuhkan.
+  `CREATE TABLE IF NOT EXISTS audit_log (
+     id         SERIAL PRIMARY KEY,
+     user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+     oleh       TEXT NOT NULL DEFAULT '',
+     peran      TEXT NOT NULL DEFAULT '',
+     aksi       TEXT NOT NULL,
+     sasaran    TEXT NOT NULL DEFAULT '',
+     rincian    JSONB NOT NULL DEFAULT '{}'::jsonb,
+     ip         TEXT NOT NULL DEFAULT '',
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS audit_created_idx ON audit_log (created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS audit_user_idx ON audit_log (user_id, created_at DESC)`,
   // Pengaturan sebagai pasangan kunci–nilai, bukan satu baris berkolom banyak:
   // menambah pengaturan baru tidak boleh butuh migrasi skema.
   `CREATE TABLE IF NOT EXISTS settings (
@@ -407,15 +468,18 @@ async function seedOperasional(): Promise<{ inserted: number; skipped: boolean }
   }[];
   if (count > 0) return { inserted: 0, skipped: true };
 
+  // Peran memakai kunci yang dikenali `lib/auth.ts`. Akun contoh ini sengaja
+  // dibuat **tanpa kata sandi**: yang bisa masuk hanya akun yang sandinya
+  // ditetapkan seseorang, dan akun contoh berkata sandi yang bisa ditebak jauh
+  // lebih berbahaya daripada daftar pengguna yang masih kosong.
   const orang = [
-    ['Supervisor', 'supervisor@rumahcrm.id', 'Sales Supervisor', 'Tim 1'],
+    ['Supervisor 1', 'supervisor@rumahcrm.id', 'supervisor', 'Tim 1'],
     ...SALES_NAMES.map((n) => [
       n,
       `${n.toLowerCase().replace(/\s+/g, '.')}@rumahcrm.id`,
-      'Sales Executive',
+      'sales',
       'Tim 1',
     ]),
-    ['Admin Penjualan', 'admin@rumahcrm.id', 'Admin', 'Back office'],
   ];
   for (const [nama, email, peran, tim] of orang) {
     await sql.query(
@@ -786,6 +850,244 @@ export async function listActivities(
   return rows.map(toActivity);
 }
 
+/* — akun, sesi, jejak audit — */
+
+const AKUN_COLS = `id, nama, email, peran, tim, cluster, aktif, harus_ganti_sandi, terakhir_masuk`;
+
+/** Kolom yang sama, berawalan alias `u` — dipakai kueri yang menggabung tabel. */
+const AKUN_COLS_U = `u.id, u.nama, u.email, u.peran, u.tim, u.cluster, u.aktif,
+  u.harus_ganti_sandi, u.terakhir_masuk`;
+
+function toAkun(r: Record<string, unknown>): Akun {
+  return {
+    id: r.id as number,
+    nama: r.nama as string,
+    email: r.email as string,
+    peran: peranDari(r.peran),
+    tim: (r.tim as string) ?? '',
+    cluster: (r.cluster as string) ?? '',
+    aktif: Boolean(r.aktif),
+    harusGantiSandi: Boolean(r.harus_ganti_sandi),
+    terakhirMasuk: isoWaktu(r.terakhir_masuk as Date | string | null),
+  };
+}
+
+/** Berapa akun yang sudah punya kata sandi — nol berarti aplikasi belum disiapkan. */
+export async function jumlahAkunSiap(): Promise<number> {
+  const sql = sqlClient();
+  const [{ count }] = (await sql.query(
+    `SELECT COUNT(*)::int AS count FROM users WHERE sandi_hash <> ''`,
+  )) as { count: number }[];
+  return count;
+}
+
+/** Akun berikut sandinya — hanya untuk jalur masuk, tidak pernah dikirim ke layar. */
+export async function akunUntukMasuk(
+  email: string,
+): Promise<(Akun & { sandiHash: string }) | null> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT ${AKUN_COLS}, sandi_hash FROM users WHERE LOWER(email) = LOWER($1)`,
+    [email],
+  )) as Record<string, unknown>[];
+  return rows[0] ? { ...toAkun(rows[0]), sandiHash: (rows[0].sandi_hash as string) ?? '' } : null;
+}
+
+export async function akunById(id: number): Promise<Akun | null> {
+  const sql = sqlClient();
+  const rows = (await sql.query(`SELECT ${AKUN_COLS} FROM users WHERE id = $1`, [id])) as Record<
+    string,
+    unknown
+  >[];
+  return rows[0] ? toAkun(rows[0]) : null;
+}
+
+export async function listAkun(): Promise<Akun[]> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT ${AKUN_COLS} FROM users ORDER BY aktif DESC, nama ASC`,
+  )) as Record<string, unknown>[];
+  return rows.map(toAkun);
+}
+
+export async function buatAkun(a: {
+  nama: string;
+  email: string;
+  peran: string;
+  tim?: string;
+  cluster?: string;
+  sandiHash: string;
+  harusGantiSandi?: boolean;
+}): Promise<Akun | null> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `INSERT INTO users (nama, email, peran, tim, cluster, sandi_hash, harus_ganti_sandi)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT DO NOTHING
+     RETURNING ${AKUN_COLS}`,
+    [a.nama, a.email, a.peran, a.tim ?? '', a.cluster ?? '', a.sandiHash, a.harusGantiSandi ?? true],
+  )) as Record<string, unknown>[];
+  return rows[0] ? toAkun(rows[0]) : null;
+}
+
+export type AkunPatch = Partial<{
+  nama: string;
+  peran: string;
+  tim: string;
+  cluster: string;
+  aktif: boolean;
+}>;
+
+const AKUN_PATCH_COLS: Record<keyof AkunPatch, string> = {
+  nama: 'nama',
+  peran: 'peran',
+  tim: 'tim',
+  cluster: 'cluster',
+  aktif: 'aktif',
+};
+
+export async function ubahAkun(id: number, patch: AkunPatch): Promise<Akun | null> {
+  const { sets, values } = buildSet(patch as Record<string, unknown>, AKUN_PATCH_COLS);
+  if (sets.length === 0) return akunById(id);
+  values.push(id);
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `UPDATE users SET ${sets.join(', ')} WHERE id = $${values.length} RETURNING ${AKUN_COLS}`,
+    values,
+  )) as Record<string, unknown>[];
+  return rows[0] ? toAkun(rows[0]) : null;
+}
+
+/**
+ * Mengganti kata sandi. Seluruh sesi milik akun itu ikut dihapus — kata sandi
+ * yang diganti karena diduga bocor tidak menutup apa pun bila sesi yang sudah
+ * telanjur terbuka tetap berjalan.
+ */
+export async function gantiSandi(id: number, sandiHash: string, harusGanti = false): Promise<void> {
+  const sql = sqlClient();
+  await sql.query(
+    'UPDATE users SET sandi_hash = $2, harus_ganti_sandi = $3 WHERE id = $1',
+    [id, sandiHash, harusGanti],
+  );
+  await sql.query('DELETE FROM sessions WHERE user_id = $1', [id]);
+}
+
+/* — sesi — */
+
+export interface SesiAktif {
+  akun: Akun;
+  sesiId: number;
+}
+
+export async function buatSesi(a: {
+  userId: number;
+  tokenHash: string;
+  hariBerlaku: number;
+  ip?: string;
+  peramban?: string;
+}): Promise<void> {
+  const sql = sqlClient();
+  await sql.query(
+    `INSERT INTO sessions (token_hash, user_id, ip, peramban, kedaluwarsa)
+     VALUES ($1,$2,$3,$4, NOW() + make_interval(days => $5::int))`,
+    [a.tokenHash, a.userId, a.ip ?? '', (a.peramban ?? '').slice(0, 300), a.hariBerlaku],
+  );
+  // Sekalian bersihkan sesi yang sudah lewat waktunya. Tidak butuh penjadwal
+  // sendiri: yang membersihkannya adalah orang berikutnya yang masuk.
+  await sql.query('DELETE FROM sessions WHERE kedaluwarsa < NOW()');
+}
+
+/**
+ * Akun di balik sebuah token, bila sesinya masih berlaku **dan** akunnya masih
+ * aktif. Keduanya diperiksa dalam satu kueri: akun yang dinonaktifkan harus
+ * kehilangan aksesnya seketika, bukan pada saat sesinya kebetulan kedaluwarsa.
+ */
+export async function sesiDariToken(tokenHash: string): Promise<SesiAktif | null> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT s.id AS sesi_id, ${AKUN_COLS_U}
+       FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = $1 AND s.kedaluwarsa > NOW() AND u.aktif = TRUE`,
+    [tokenHash],
+  )) as Record<string, unknown>[];
+  return rows[0] ? { akun: toAkun(rows[0]), sesiId: rows[0].sesi_id as number } : null;
+}
+
+export async function hapusSesi(tokenHash: string): Promise<void> {
+  const sql = sqlClient();
+  await sql.query('DELETE FROM sessions WHERE token_hash = $1', [tokenHash]);
+}
+
+export async function hapusSesiAkun(userId: number): Promise<number> {
+  const sql = sqlClient();
+  const rows = (await sql.query('DELETE FROM sessions WHERE user_id = $1 RETURNING id', [
+    userId,
+  ])) as { id: number }[];
+  return rows.length;
+}
+
+export async function tandaiMasuk(userId: number): Promise<void> {
+  const sql = sqlClient();
+  await sql.query('UPDATE users SET terakhir_masuk = NOW() WHERE id = $1', [userId]);
+}
+
+/* — jejak audit — */
+
+export interface BarisAudit {
+  id: number;
+  oleh: string;
+  peran: string;
+  aksi: string;
+  sasaran: string;
+  rincian: Record<string, unknown>;
+  ip: string;
+  createdAt: string;
+}
+
+export async function catatAudit(a: {
+  userId?: number | null;
+  oleh: string;
+  peran: string;
+  aksi: string;
+  sasaran?: string;
+  rincian?: Record<string, unknown>;
+  ip?: string;
+}): Promise<void> {
+  const sql = sqlClient();
+  await sql.query(
+    `INSERT INTO audit_log (user_id, oleh, peran, aksi, sasaran, rincian, ip)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
+    [
+      a.userId ?? null,
+      a.oleh,
+      a.peran,
+      a.aksi,
+      a.sasaran ?? '',
+      JSON.stringify(a.rincian ?? {}),
+      a.ip ?? '',
+    ],
+  );
+}
+
+export async function listAudit(limit = 100): Promise<BarisAudit[]> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT id, oleh, peran, aksi, sasaran, rincian, ip, created_at
+       FROM audit_log ORDER BY created_at DESC, id DESC LIMIT $1`,
+    [Math.min(Math.max(limit, 1), 500)],
+  )) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: r.id as number,
+    oleh: r.oleh as string,
+    peran: r.peran as string,
+    aksi: r.aksi as string,
+    sasaran: r.sasaran as string,
+    rincian: (r.rincian as Record<string, unknown>) ?? {},
+    ip: r.ip as string,
+    createdAt: isoWaktu(r.created_at as Date | string | null) ?? '',
+  }));
+}
+
 /* — SLA respons lead — */
 
 /** Pengaturan sebagai peta kunci→nilai; kunci yang belum pernah disimpan absen. */
@@ -811,7 +1113,7 @@ export async function daftarSalesAktif(): Promise<string[]> {
   const sql = sqlClient();
   const rows = (await sql.query(
     `SELECT nama FROM users
-      WHERE aktif = TRUE AND peran ILIKE '%sales executive%'
+      WHERE aktif = TRUE AND peran = 'sales'
       ORDER BY nama ASC`,
   )) as { nama: string }[];
   return rows.length > 0 ? rows.map((r) => r.nama) : [...SALES_NAMES];

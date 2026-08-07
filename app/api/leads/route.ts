@@ -14,6 +14,7 @@
 
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
+import { jejak, wajibBisa } from '@/lib/penjaga';
 import { hasDatabase } from '@/lib/env';
 import { insertLead, listLeads, withSchema } from '@/lib/db';
 import { LEADS, LEAD_STAGES } from '@/lib/data';
@@ -80,6 +81,8 @@ export async function POST(req: Request) {
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }
+  const boleh = await wajibBisa('input_konsumen', 'Menambah lead');
+  if (!boleh.ok) return boleh.balas!;
   if (!hasDatabase()) {
     return NextResponse.json(
       {
@@ -149,6 +152,7 @@ export async function POST(req: Request) {
         { status: 409 },
       );
     }
+    await jejak(boleh.akun, 'lead-ditambah', lead.nama, { hp, sumber: lead.sumber });
     return NextResponse.json({ ok: true, lead }, { status: 201 });
   } catch (e) {
     return NextResponse.json(

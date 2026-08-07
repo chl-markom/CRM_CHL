@@ -8,6 +8,7 @@
 
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
+import { jejak, wajibBisa } from '@/lib/penjaga';
 import { hasDatabase } from '@/lib/env';
 import { bulkUpdateLeads, insertActivity, type LeadPatch } from '@/lib/db';
 import { tolakanBeku } from '@/lib/sla-engine';
@@ -23,6 +24,8 @@ export async function POST(req: Request) {
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }
+  const boleh = await wajibBisa('assign_lead', 'Aksi massal atas lead');
+  if (!boleh.ok) return boleh.balas!;
   if (!hasDatabase()) {
     return NextResponse.json({ ok: false, error: 'DATABASE_URL belum diisi.' }, { status: 503 });
   }
@@ -49,19 +52,19 @@ export async function POST(req: Request) {
   }
 
   const patch: LeadPatch = {};
-  let jejak: string | null = null;
+  let jejakAksi: string | null = null;
 
   if (typeof b.status === 'string' && (LEAD_STAGES as readonly string[]).includes(b.status)) {
     patch.status = b.status;
-    jejak = `Tahap diubah massal menjadi ${b.status}`;
+    jejakAksi = `Tahap diubah massal menjadi ${b.status}`;
   }
   if (typeof b.sales === 'string' && b.sales.trim()) {
     patch.sales = b.sales.trim();
-    jejak = `Di-assign massal ke ${patch.sales}`;
+    jejakAksi = `Di-assign massal ke ${patch.sales}`;
   }
   if (b.arsip === true) {
     patch.arsip = true;
-    jejak = 'Diarsipkan massal — tidak dihapus permanen';
+    jejakAksi = 'Diarsipkan massal — tidak dihapus permanen';
   }
 
   if (Object.keys(patch).length === 0) {
@@ -84,7 +87,7 @@ export async function POST(req: Request) {
   try {
     const jumlah = await bulkUpdateLeads(ids, patch);
 
-    if (jejak) {
+    if (jejakAksi) {
       // Riwayat per lead, bukan satu baris untuk seluruh aksi: yang membuka
       // lead nanti bertanya "apa yang terjadi pada lead ini", bukan "aksi
       // massal apa yang pernah dijalankan".
@@ -93,13 +96,14 @@ export async function POST(req: Request) {
           insertActivity({
             leadId: id,
             tipe: 'Sistem',
-            ringkasan: jejak,
+            ringkasan: jejakAksi,
             oleh: typeof b.oleh === 'string' ? b.oleh : '—',
           }),
         ),
       );
     }
 
+    await jejak(boleh.akun, 'lead-massal', jejakAksi ?? '', { ids: ids.length, patch });
     return NextResponse.json({ ok: true, jumlah });
   } catch (e) {
     return NextResponse.json(

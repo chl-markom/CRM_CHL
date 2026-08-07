@@ -8,6 +8,8 @@
 
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
+import { wajibBisa } from '@/lib/penjaga';
+import { jumlahAkunSiap, withSchema } from '@/lib/db';
 import { DatabaseNotConfiguredError, migrate, seed, pingDatabase } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
@@ -16,6 +18,14 @@ export async function POST(req: Request) {
   const allowed = guard(req);
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
+  }
+  // Selama belum ada satu pun akun, jalur ini harus terbuka — itulah saat
+  // seseorang menyiapkan aplikasinya untuk pertama kali dan belum ada siapa pun
+  // yang bisa memberi izin. Begitu akun pertama jadi, jendela itu tertutup.
+  const perluIzin = await withSchema(() => jumlahAkunSiap()).catch(() => 0);
+  if (perluIzin > 0) {
+    const boleh = await wajibBisa('input_stok', 'Menyiapkan ulang database');
+    if (!boleh.ok) return boleh.balas!;
   }
 
   try {

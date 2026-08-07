@@ -3,16 +3,57 @@
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { useApp } from '@/lib/app-state';
+import { useAkun } from '@/lib/akun';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 import LeadDrawer from './LeadDrawer';
 import BookingDialog from './BookingDialog';
+import Masuk from './Masuk';
 import Icon from './Icon';
 
 export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { theme, drawer, leadMode, dialog, toast } = useApp();
+  const { akun, modePeragaan, adaAkun, galat } = useAkun();
   const drawerOpen = leadMode === 'drawer' && drawer != null && !pathname.startsWith('/leads/detail');
+
+  /**
+   * Gerbang aplikasi.
+   *
+   * `undefined` berarti keadaan akun masih dimuat — layar ditahan sebentar
+   * alih-alih berkedip dari layar masuk ke aplikasi (atau sebaliknya) setiap
+   * kali halaman dibuka.
+   *
+   * Ini gerbang **tampilan**, bukan penjagaan. Yang sungguh menahan data ada di
+   * server (`lib/penjaga.ts`); tanpa itu, gerbang di peramban hanya menyulitkan
+   * orang yang tidak berniat menembusnya.
+   */
+  if (akun === undefined) {
+    return (
+      <div
+        data-theme={theme}
+        style={{
+          minHeight: '100vh',
+          display: 'grid',
+          placeItems: 'center',
+          background: 'var(--color-surface)',
+          color: 'color-mix(in srgb, var(--color-text) 45%, transparent)',
+          fontFamily: 'var(--font-body)',
+          fontSize: 13.5,
+        }}
+      >
+        Memuat…
+      </div>
+    );
+  }
+
+  if (!akun && !modePeragaan) {
+    return (
+      <div data-theme={theme}>
+        <Masuk adaAkun={adaAkun} galat={galat} />
+      </div>
+    );
+  }
 
   return (
     <div

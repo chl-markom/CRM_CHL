@@ -13,6 +13,8 @@ import {
 import { usePathname } from 'next/navigation';
 import { INITIAL_COLUMNS, LEADS, LEAD_STAGES, type Lead, type PipeColumns, type Role } from './data';
 import { SLA_BAWAAN, type SlaKonfig } from './sla';
+import { useAkun, usePengguna } from './akun';
+import { bisa } from './auth';
 
 /** Lead dari database membawa `id`; data placeholder tidak. */
 export type LeadRow = Lead & { id?: number };
@@ -109,6 +111,7 @@ const Ctx = createContext<AppState | null>(null);
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const { akun, modePeragaan } = useAkun();
   const [role, setRole] = useState<Role>(CONFIG.defaultRole);
   const [theme, setTheme] = useState<'light' | 'dark'>(CONFIG.darkMode ? 'dark' : 'light');
   const [toast, setToast] = useState('');
@@ -142,6 +145,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   // Navigating anywhere closes the side panel, as `go()` did in the prototype.
   useEffect(() => { setDrawer(null); }, [pathname]);
+
+  /**
+   * Susunan layar mengikuti akun yang sedang masuk, bukan tombol tukar peran.
+   *
+   * Dashboard punya dua susunan — satu untuk sales, satu untuk yang mengawasi.
+   * Sejak ada autentikasi, yang menentukan adalah peran akunnya; tombol tukar
+   * peran hanya tersisa di mode peragaan, tempat memang tidak ada yang masuk.
+   */
+  useEffect(() => {
+    if (!akun) return;
+    setRole(bisa(akun.peran, 'lihat_lead_tim') ? 'supervisor' : 'sales');
+  }, [akun]);
 
   const setLeadMode = useCallback((v: LeadMode) => {
     setLeadModeRaw(v);
@@ -317,7 +332,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AppState>(
     () => ({
       role,
-      toggleRole: () => setRole((r) => (r === 'supervisor' ? 'sales' : 'supervisor')),
+      // Hanya berguna di mode peragaan; dengan akun sungguhan perannya sudah
+      // ditentukan akun itu sendiri.
+      toggleRole: () => {
+        if (modePeragaan) setRole((r) => (r === 'supervisor' ? 'sales' : 'supervisor'));
+      },
       theme,
       toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
       toast,
@@ -348,7 +367,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       jalankanSla,
       tik,
     }),
-    [role, theme, toast, flash, dash, pipeView, leadMode, setLeadMode, availTab, drawer, kav, dialog, columns, moveCard, leads, leadsSource, leadsReason, reloadLeads, sla, reloadSla, jalankanSla, tik],
+    [role, theme, toast, flash, dash, pipeView, leadMode, setLeadMode, availTab, drawer, kav, dialog, columns, moveCard, leads, leadsSource, leadsReason, reloadLeads, sla, reloadSla, jalankanSla, tik, modePeragaan],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -360,10 +379,14 @@ export function useApp(): AppState {
   return ctx;
 }
 
-/** The signed-in user, derived from the active role. */
+/**
+ * Pengguna yang sedang masuk.
+ *
+ * Dulu diturunkan dari tombol tukar peran; sekarang dari akunnya. Bentuk
+ * kembaliannya sengaja tidak berubah supaya layar yang memakainya — Topbar,
+ * Dashboard, tombol kontak, notifikasi SLA — tidak perlu ikut diubah.
+ */
 export function useUser() {
-  const { role } = useApp();
-  return role === 'supervisor'
-    ? { name: 'Supervisor', role: 'Sales Supervisor · Tim 1', initial: 'SV', first: 'Supervisor' }
-    : { name: 'Sales A', role: 'Sales Executive · Cluster A', initial: 'SA', first: 'Sales A' };
+  const p = usePengguna();
+  return { name: p.nama, role: p.labelPeran, initial: p.inisial, first: p.panggilan };
 }

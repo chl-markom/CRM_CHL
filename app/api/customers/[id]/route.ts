@@ -10,6 +10,7 @@
 
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
+import { wajibBisa } from '@/lib/penjaga';
 import { hasDatabase } from '@/lib/env';
 import { updateCustomer, type CustomerPatch } from '@/lib/db';
 import {
@@ -45,6 +46,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }
+  const boleh = await wajibBisa('input_konsumen', 'Mengubah customer');
+  if (!boleh.ok) return boleh.balas!;
   if (!hasDatabase()) {
     return NextResponse.json({ ok: false, error: 'DATABASE_URL belum diisi.' }, { status: 503 });
   }

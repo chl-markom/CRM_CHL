@@ -3,12 +3,14 @@
 import { usePathname } from 'next/navigation';
 import { titleFor } from '@/lib/nav';
 import { useApp, useUser } from '@/lib/app-state';
+import { useAkun } from '@/lib/akun';
 import Icon from './Icon';
 import Notifications from './Notifications';
 
 export default function Topbar() {
   const pathname = usePathname();
   const { theme, toggleTheme, toggleRole } = useApp();
+  const { akun, modePeragaan, keluar } = useAkun();
   const user = useUser();
   const [crumb, title] = titleFor(pathname);
 
@@ -73,14 +75,16 @@ export default function Topbar() {
 
       <button
         type="button"
-        onClick={toggleRole}
+        // Dengan akun sungguhan perannya sudah ditentukan akunnya; tombol tukar
+        // peran hanya tersisa di mode peragaan, tempat memang tidak ada yang masuk.
+        onClick={modePeragaan ? toggleRole : undefined}
         className="hov-7"
-        title="Tukar peran Sales ↔ Supervisor"
+        title={modePeragaan ? 'Tukar peran Sales ↔ Supervisor' : `Masuk sebagai ${user.name}`}
         style={{
+          cursor: modePeragaan ? 'pointer' : 'default',
           display: 'flex',
           alignItems: 'center',
           gap: 9,
-          cursor: 'pointer',
           font: 'inherit',
           padding: '4px 4px 4px 12px',
           border: '1px solid var(--color-divider)',
@@ -114,6 +118,18 @@ export default function Topbar() {
           {user.initial}
         </span>
       </button>
+
+      {akun && (
+        <button
+          type="button"
+          onClick={() => void keluar()}
+          className="btn btn-secondary btn-icon"
+          title={`Keluar dari akun ${akun.email}`}
+          aria-label="Keluar"
+        >
+          <Icon name="ph-sign-out" style={{ fontSize: 17 }} />
+        </button>
+      )}
     </header>
   );
 }
