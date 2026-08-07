@@ -4,6 +4,8 @@ import { useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/app-state';
 import { hariKeFollowup, kelengkapan, labelFollowup } from '@/lib/customer';
+import { useSlaNotifikasi } from '@/lib/use-sla';
+import { kalimatKonfig } from '@/lib/sla';
 import { Empty, FAINT, Intro, KpiRow, MUTED, useCustomers } from '@/components/Screen';
 import Icon from '@/components/Icon';
 
@@ -16,11 +18,13 @@ import Icon from '@/components/Icon';
  */
 export default function NotificationsScreen() {
   const router = useRouter();
-  const { leads } = useApp();
+  const { leads, sla } = useApp();
+  const slaItems = useSlaNotifikasi();
   const { data: customers, loading } = useCustomers();
 
   const items = useMemo(() => {
-    const out: { ikon: string; warna: string; judul: string; detail: string; href: string; kelompok: string }[] = [];
+    const out: { ikon: string; warna: string; judul: string; detail: string; href: string; kelompok: string }[] =
+      slaItems.map((n) => ({ ...n }));
 
     for (const l of leads) {
       const d = hariKeFollowup(l.followup ?? null);
@@ -49,7 +53,7 @@ export default function NotificationsScreen() {
         detail: baru.map((l) => l.nama).join(', '), href: '/leads', kelompok: 'Informasi' });
 
     return out;
-  }, [leads, customers]);
+  }, [leads, customers, slaItems]);
 
   const kelompok = ['Perlu tindakan', 'Administrasi', 'Informasi'].map((k) => ({
     nama: k,
@@ -60,7 +64,12 @@ export default function NotificationsScreen() {
     <div style={{ maxWidth: 820 }}>
       <Intro>
         Diturunkan dari lead dan customer, bukan dari tabel notifikasi tersendiri — salinan yang
-        disimpan terpisah cepat basi, dan notifikasi basi lebih buruk daripada tidak ada.
+        disimpan terpisah cepat basi, dan notifikasi basi lebih buruk daripada tidak ada.{' '}
+        {kalimatKonfig(sla.konfig)} Ambangnya diatur di{' '}
+        <a href="/settings" style={{ color: 'inherit' }}>
+          Settings
+        </a>
+        .
       </Intro>
 
       <KpiRow

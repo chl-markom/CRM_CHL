@@ -69,6 +69,17 @@ export interface Lead {
   /** Diisi hanya oleh baris dari database — data placeholder tidak punya jadwal. */
   followup?: string | null;
   catatan?: string;
+  /**
+   * Jam SLA respons (`lib/sla.ts`). Kapan lead menjadi milik sales yang
+   * sekarang, dan kapan sales itu pertama kali menjawabnya. Keduanya kosong
+   * pada data placeholder — mesin SLA hanya berjalan di atas data sungguhan,
+   * dan memperingatkan tentang lead contoh hanya akan melatih orang
+   * mengabaikan peringatan.
+   */
+  assignedAt?: string | null;
+  respondedAt?: string | null;
+  /** Berapa kali lead ini sudah dipindahkan karena tidak direspon. */
+  transferCount?: number;
 }
 
 /** Tahap lead, urut. Sama dengan kolom papan Pipeline. */

@@ -10,6 +10,7 @@ import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
 import { bulkUpdateLeads, insertActivity, type LeadPatch } from '@/lib/db';
+import { tolakanBeku } from '@/lib/sla-engine';
 import { LEAD_STAGES } from '@/lib/data';
 
 export const dynamic = 'force-dynamic';
@@ -68,6 +69,16 @@ export async function POST(req: Request) {
       { ok: false, error: 'Aksi tidak dikenali. Kirim status, sales, atau arsip.' },
       { status: 400 },
     );
+  }
+
+  // Akun beku berhenti menerima lead. Ditolak seluruhnya, bukan sebagian:
+  // "12 dari 20 lead di-assign" adalah keadaan yang tidak bisa diperbaiki
+  // pengguna tanpa memeriksa satu per satu mana yang lolos.
+  if (patch.sales) {
+    const tolakan = await tolakanBeku(patch.sales).catch(() => null);
+    if (tolakan) {
+      return NextResponse.json({ ok: false, code: 'sales-beku', error: tolakan }, { status: 409 });
+    }
   }
 
   try {

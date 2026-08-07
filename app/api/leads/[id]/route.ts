@@ -12,7 +12,8 @@
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
-import { insertActivity, listActivities, updateLead, type LeadPatch } from '@/lib/db';
+import { insertActivity, listActivities, tandaiDirespon, updateLead, type LeadPatch } from '@/lib/db';
+import { tolakanBeku } from '@/lib/sla-engine';
 import { LEAD_STAGES } from '@/lib/data';
 
 export const dynamic = 'force-dynamic';
@@ -70,6 +71,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     else if (typeof v === 'string' && TANGGAL.test(v)) patch.followup = v;
   }
 
+  // "Sudah saya hubungi" tanpa mengubah apa pun yang lain — menghentikan jam
+  // SLA adalah tindakan tersendiri, dan sales harus punya cara melakukannya
+  // tanpa mengarang perubahan tahap lebih dulu.
+  const direspon = b.direspon === true;
+  if (direspon && patch.last === undefined) patch.last = 'Direspon sales';
+
   if (Object.keys(patch).length === 0) {
     return NextResponse.json(
       { ok: false, error: 'Tidak ada kolom yang bisa diubah dalam permintaan ini.' },
@@ -77,7 +84,16 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     );
   }
 
+  // Akun beku berhenti menerima lead — termasuk lewat assign manual.
+  if (patch.sales) {
+    const tolakan = await tolakanBeku(patch.sales).catch(() => null);
+    if (tolakan) {
+      return NextResponse.json({ ok: false, code: 'sales-beku', error: tolakan }, { status: 409 });
+    }
+  }
+
   try {
+    if (direspon) await tandaiDirespon(id);
     const lead = await updateLead(id, patch);
     if (!lead) {
       return NextResponse.json({ ok: false, error: 'Lead tidak ditemukan.' }, { status: 404 });
@@ -89,18 +105,24 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     const jejak =
       typeof b.aktivitas === 'string' && b.aktivitas.trim()
         ? b.aktivitas.trim()
-        : patch.status
-          ? `Tahap berubah menjadi ${patch.status}`
-          : patch.sales
-            ? `Di-assign ke ${patch.sales}`
-            : patch.arsip
-              ? 'Lead diarsipkan'
-              : null;
+        : direspon
+          ? 'Lead ditandai sudah direspon'
+          : patch.status
+            ? `Tahap berubah menjadi ${patch.status}`
+            : patch.sales
+              ? `Di-assign ke ${patch.sales}`
+              : patch.arsip
+                ? 'Lead diarsipkan'
+                : null;
     if (jejak) {
       try {
         await insertActivity({
           leadId: id,
-          tipe: typeof b.tipeAktivitas === 'string' ? b.tipeAktivitas : 'Sistem',
+          // Respons dicatat sebagai 'Catatan', bukan 'Sistem': mesin SLA
+          // membaca kolom ini untuk memutuskan siapa yang benar-benar
+          // menghubungi konsumen, dan baris bertanda 'Sistem' adalah tulisan
+          // mesin itu sendiri — ia tidak boleh membebaskan siapa pun.
+          tipe: direspon ? 'Catatan' : typeof b.tipeAktivitas === 'string' ? b.tipeAktivitas : 'Sistem',
           ringkasan: jejak,
           oleh: typeof b.oleh === 'string' ? b.oleh : '—',
         });

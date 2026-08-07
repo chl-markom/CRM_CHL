@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { usePathname } from 'next/navigation';
 import { INITIAL_COLUMNS, LEADS, LEAD_STAGES, type Lead, type PipeColumns, type Role } from './data';
+import { SLA_BAWAAN, type SlaKonfig } from './sla';
 
 /** Lead dari database membawa `id`; data placeholder tidak. */
 export type LeadRow = Lead & { id?: number };
@@ -65,6 +66,43 @@ interface AppState {
   leadsReason: string | null;
   reloadLeads: () => Promise<void>;
   showPhaseBadges: boolean;
+  /** Keadaan SLA respons: ambang yang berlaku, pelanggaran per sales, siapa yang beku. */
+  sla: SlaState;
+  reloadSla: () => Promise<void>;
+  /** Menjalankan sapuan SLA sekarang juga, lalu menyegarkan lead. */
+  jalankanSla: () => Promise<HasilSapuan | null>;
+  /**
+   * Detik yang berdenyut tiap setengah menit. Hitungan "sudah 6 menit belum
+   * direspon" harus bergerak sendiri — angka yang membeku sampai pengguna
+   * memuat ulang halaman lebih menyesatkan daripada tidak ada angka.
+   */
+  tik: number;
+}
+
+/** Ringkasan per sales, sebagaimana dikirim `GET /api/sla`. */
+export interface SalesSla {
+  nama: string;
+  pelanggaran: number;
+  tertunda: number;
+  beku: boolean;
+  bekuSejak: string | null;
+  sisa: number;
+  terakhir: { leadNama: string; menit: number; pada: string }[];
+}
+
+export interface SlaState {
+  konfig: SlaKonfig;
+  sales: SalesSla[];
+  beku: string[];
+  source: 'neon' | 'placeholder' | null;
+}
+
+export interface HasilSapuan {
+  dijalankan: boolean;
+  dipindahkan: { leadId: number; nama: string; dari: string; ke: string | null; menit: number }[];
+  dikembalikan: { leadId: number; nama: string; dari: string }[];
+  tertahan: { leadId: number; nama: string; dari: string; alasan?: string }[];
+  bekuBaru: string[];
 }
 
 const Ctx = createContext<AppState | null>(null);
@@ -85,6 +123,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [leads, setLeads] = useState<LeadRow[]>(LEADS);
   const [leadsSource, setLeadsSource] = useState<'neon' | 'placeholder' | null>(null);
   const [leadsReason, setLeadsReason] = useState<string | null>(null);
+  const [sla, setSla] = useState<SlaState>({
+    konfig: SLA_BAWAAN,
+    sales: [],
+    beku: [],
+    source: null,
+  });
+  const [tik, setTik] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flash = useCallback((msg: string) => {
@@ -137,6 +182,93 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void reloadLeads();
   }, [reloadLeads]);
+
+  /* — SLA respons lead — */
+
+  const reloadSla = useCallback(async () => {
+    try {
+      const r = await fetch('/api/sla', { cache: 'no-store' });
+      const d = (await r.json()) as Partial<SlaState> & { source?: 'neon' | 'placeholder' };
+      setSla({
+        konfig: d.konfig ?? SLA_BAWAAN,
+        sales: d.sales ?? [],
+        beku: d.beku ?? [],
+        source: d.source ?? null,
+      });
+    } catch {
+      // Ambang bawaan tetap dipakai supaya layar bisa menyebutkan aturannya;
+      // yang tidak diketahui hanyalah siapa yang sedang beku.
+      setSla((s) => ({ ...s, source: 'placeholder' }));
+    }
+  }, []);
+
+  /**
+   * Satu sapuan mesin SLA, lalu muat ulang apa yang berubah.
+   *
+   * Aplikasi ini tidak punya penjadwal sendiri, jadi tab yang terbuka ikut
+   * memicunya (`/api/sla` menjelaskan alasannya). Sapuannya idempoten: lima tab
+   * yang memanggil bersamaan tidak memindahkan lead lima kali.
+   */
+  const jalankanSla = useCallback(async (): Promise<HasilSapuan | null> => {
+    // Tanpa database tidak ada yang bisa disapu, dan memanggilnya tetap hanya
+    // menghasilkan 503 yang berulang tiap menit di setiap deployment yang belum
+    // menyambungkan Neon — galat yang selalu muncul mengajarkan orang
+    // mengabaikan galat.
+    if (leadsSource !== 'neon') return null;
+    try {
+      const r = await fetch('/api/sla', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ aksi: 'jalankan' }),
+      });
+      const d = (await r.json().catch(() => null)) as (HasilSapuan & { ok?: boolean }) | null;
+      if (!r.ok || !d?.ok) return null;
+      // Memuat ulang hanya bila ada yang benar-benar berubah: sapuan yang tidak
+      // menemukan apa-apa adalah keadaan yang paling sering terjadi, dan
+      // menarik seluruh daftar lead tiap menit demi itu hanya membuang tenaga.
+      const berubah =
+        d.dipindahkan.length > 0 || d.dikembalikan.length > 0 || d.bekuBaru.length > 0;
+      if (berubah) await reloadLeads();
+      if (berubah || d.tertahan.length > 0) await reloadSla();
+      return d;
+    } catch {
+      return null;
+    }
+  }, [reloadLeads, reloadSla, leadsSource]);
+
+  useEffect(() => {
+    void reloadSla();
+  }, [reloadSla]);
+
+  /**
+   * Denyut aplikasi: satu pengatur waktu untuk seluruh layar.
+   *
+   * Setiap setengah menit hitungan di layar bergerak; setiap dua denyut mesin
+   * SLA disapu. Berhenti saat tab tersembunyi — memindahkan lead atas nama
+   * jendela yang tidak dilihat siapa pun hanya menghabiskan kuota fungsi, dan
+   * sapuan berikutnya tetap menemukan seluruh lead yang tertunda.
+   */
+  useEffect(() => {
+    let sejak = 0;
+    const denyut = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      setTik((t) => t + 1);
+      sejak += 1;
+      if (sejak % 2 === 1) void jalankanSla();
+    };
+    denyut();
+    const id = setInterval(denyut, 30_000);
+    const bangun = () => {
+      // Kembali ke tab yang lama ditinggalkan: sapu segera, jangan menunggu
+      // giliran berikutnya — justru selama ditinggalkan itulah antrean menumpuk.
+      if (document.visibilityState === 'visible') denyut();
+    };
+    document.addEventListener('visibilitychange', bangun);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', bangun);
+    };
+  }, [jalankanSla]);
 
   /**
    * Papan Pipeline dibangun ulang dari lead setiap kali daftarnya berubah.
@@ -211,8 +343,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       leadsReason,
       reloadLeads,
       showPhaseBadges: CONFIG.showPhaseBadges,
+      sla,
+      reloadSla,
+      jalankanSla,
+      tik,
     }),
-    [role, theme, toast, flash, dash, pipeView, leadMode, setLeadMode, availTab, drawer, kav, dialog, columns, moveCard, leads, leadsSource, leadsReason, reloadLeads],
+    [role, theme, toast, flash, dash, pipeView, leadMode, setLeadMode, availTab, drawer, kav, dialog, columns, moveCard, leads, leadsSource, leadsReason, reloadLeads, sla, reloadSla, jalankanSla, tik],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

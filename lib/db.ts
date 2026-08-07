@@ -16,6 +16,7 @@ import { databaseUrl } from './env';
 import { CLUSTERS, CUSTOMERS, KAV_STATUS, LEADS, SALES_NAMES, UNIT_TYPES, type Lead } from './data';
 import type { Customer, DokumenMap } from './customer';
 import type { Cluster, TipeUnit, Unit } from './inventory';
+import { TAHAP_SELESAI } from './sla';
 
 export class DatabaseNotConfiguredError extends Error {
   constructor() {
@@ -67,6 +68,17 @@ const SCHEMA: string[] = [
   `ALTER TABLE leads ADD COLUMN IF NOT EXISTS followup_berikutnya DATE`,
   `ALTER TABLE leads ADD COLUMN IF NOT EXISTS catatan TEXT NOT NULL DEFAULT ''`,
   `CREATE INDEX IF NOT EXISTS leads_followup_idx ON leads (followup_berikutnya)`,
+  // — jam respons (SLA) —
+  // `assigned_at` adalah saat lead menjadi milik sales yang sekarang, bukan saat
+  // lead masuk: setiap pemindahan memutar ulang jamnya, karena yang diukur
+  // adalah respons orang yang sedang memegangnya.
+  `ALTER TABLE leads ADD COLUMN IF NOT EXISTS assigned_at TIMESTAMPTZ`,
+  `ALTER TABLE leads ADD COLUMN IF NOT EXISTS responded_at TIMESTAMPTZ`,
+  `ALTER TABLE leads ADD COLUMN IF NOT EXISTS transfer_count INTEGER NOT NULL DEFAULT 0`,
+  // Mesin SLA menyapu tabel ini setiap menit dan hanya peduli pada lead yang
+  // belum dijawab — indeks parsial supaya sapuannya tidak membaca sisanya.
+  `CREATE INDEX IF NOT EXISTS leads_sla_idx ON leads (assigned_at)
+     WHERE responded_at IS NULL AND arsip = FALSE`,
   // Customer — lead yang sudah membeli. Lihat `lib/customer.ts` untuk alasan
   // pemilihan kolomnya.
   `CREATE TABLE IF NOT EXISTS customers (
@@ -129,6 +141,36 @@ const SCHEMA: string[] = [
    )`,
   `CREATE INDEX IF NOT EXISTS activities_lead_idx ON activities (lead_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS activities_customer_idx ON activities (customer_id, created_at DESC)`,
+  // Kelalaian merespon lead. Ini satu-satunya bagian SLA yang *disimpan*, dan
+  // alasannya tunggal: memindahkan lead memutar ulang jam pada barisnya, jadi
+  // bukti bahwa sales sebelumnya pernah melewatkan batas waktu akan lenyap
+  // begitu lead berpindah. Yang bisa diturunkan tetap diturunkan — status beku
+  // dihitung dari jumlah baris di sini, bukan disimpan sebagai kolom tersendiri.
+  //
+  // `lead_nama` disalin apa adanya supaya riwayat pembekuan tetap terbaca
+  // setelah leadnya diarsipkan atau dihapus.
+  `CREATE TABLE IF NOT EXISTS sla_pelanggaran (
+     id              SERIAL PRIMARY KEY,
+     sales           TEXT NOT NULL,
+     lead_id         INTEGER REFERENCES leads(id) ON DELETE SET NULL,
+     lead_nama       TEXT NOT NULL DEFAULT '',
+     giliran         INTEGER NOT NULL DEFAULT 0,
+     ditugaskan_pada TIMESTAMPTZ NOT NULL,
+     menit           INTEGER NOT NULL DEFAULT 0,
+     pelanggaran     BOOLEAN NOT NULL DEFAULT FALSE,
+     pelanggaran_pada TIMESTAMPTZ,
+     dimaafkan       BOOLEAN NOT NULL DEFAULT FALSE,
+     dimaafkan_oleh  TEXT NOT NULL DEFAULT '',
+     dimaafkan_pada  TIMESTAMPTZ,
+     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  // Satu kelalaian per (sales, lead, giliran): mesin SLA berjalan berulang kali
+  // di atas keadaan yang sama, dan tanpa kunci ini satu lead yang terlambat
+  // akan menumpuk pelanggaran setiap kali mesin menyapu.
+  `CREATE UNIQUE INDEX IF NOT EXISTS sla_pelanggaran_unik
+     ON sla_pelanggaran (sales, lead_id, giliran)`,
+  `CREATE INDEX IF NOT EXISTS sla_pelanggaran_sales_idx
+     ON sla_pelanggaran (sales, pelanggaran, dimaafkan)`,
   // — inventaris —
   // Jumlah tersedia/booked/terjual sengaja TIDAK disimpan di cluster: angka itu
   // dihitung dari `units`, dan menyimpannya dua kali berarti menunggu keduanya
@@ -450,11 +492,23 @@ async function seedLeads(): Promise<{ inserted: number; skipped: boolean }> {
   if (count > 0) return { inserted: 0, skipped: true };
 
   for (const l of LEADS) {
+    // Jam SLA ikut diisi supaya mekanisme respons bisa dilihat bekerja segera
+    // setelah "Siapkan database", tanpa menyalakan kegaduhan: lead contoh yang
+    // catatannya sudah menyebut kontak ditandai *sudah* direspon, jadi yang
+    // benar-benar menghitung mundur hanya yang memang belum dihubungi.
+    const punyaSales = l.sales !== '—' && l.sales !== '';
+    const sudahDirespon = punyaSales && !/belum/i.test(l.last);
     await sql.query(
-      `INSERT INTO leads (nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      `INSERT INTO leads (nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last,
+                          assigned_at, responded_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
+               CASE WHEN $11::boolean THEN NOW() ELSE NULL END,
+               CASE WHEN $12::boolean THEN NOW() ELSE NULL END)
        ON CONFLICT (hp) DO NOTHING`,
-      [l.nama, l.hp, l.sumber, l.cluster, l.budget, l.skor, l.status, l.sales, l.masuk, l.last],
+      [
+        l.nama, l.hp, l.sumber, l.cluster, l.budget, l.skor, l.status, l.sales, l.masuk, l.last,
+        punyaSales, sudahDirespon,
+      ],
     );
   }
   return { inserted: LEADS.length, skipped: false };
@@ -482,19 +536,46 @@ export interface LeadRow extends Lead {
   id: number;
 }
 
+/** Kolom lead yang dibaca layar — satu tempat, supaya tiap kueri tidak berbeda. */
+const LEAD_COLS = `id, nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last,
+  followup_berikutnya, catatan, assigned_at, responded_at, transfer_count`;
+
+/** Bentuk baris lead apa adanya dari Postgres. */
+type LeadDbRow = LeadRow & {
+  followup_berikutnya: Date | string | null;
+  assigned_at: Date | string | null;
+  responded_at: Date | string | null;
+  transfer_count: number | string | null;
+};
+
+/** `TIMESTAMPTZ` ke ISO — jam SLA dihitung di klien, jadi zona waktunya harus ikut. */
+const isoWaktu = (v: Date | string | null): string | null => {
+  if (!v) return null;
+  return typeof v === 'string' ? v : v.toISOString();
+};
+
+function toLead(r: LeadDbRow): LeadRow {
+  return {
+    ...r,
+    followup: isoDate(r.followup_berikutnya),
+    assignedAt: isoWaktu(r.assigned_at),
+    respondedAt: isoWaktu(r.responded_at),
+    transferCount: Number(r.transfer_count ?? 0),
+  };
+}
+
 /** Lead aktif, terbaru dulu. */
 export async function listLeads(limit = 200): Promise<LeadRow[]> {
   const sql = sqlClient();
   const rows = (await sql.query(
-    `SELECT id, nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last,
-            followup_berikutnya, catatan
+    `SELECT ${LEAD_COLS}
        FROM leads
       WHERE arsip = FALSE
       ORDER BY id ASC
       LIMIT $1`,
     [Math.min(Math.max(limit, 1), 500)],
-  )) as (LeadRow & { followup_berikutnya: Date | string | null })[];
-  return rows.map((r) => ({ ...r, followup: isoDate(r.followup_berikutnya) }));
+  )) as LeadDbRow[];
+  return rows.map(toLead);
 }
 
 export async function countLeads(): Promise<number> {
@@ -510,11 +591,11 @@ export async function insertLead(input: Partial<Lead> & { nama: string; hp: stri
   const sql = sqlClient();
   const rows = (await sql.query(
     `INSERT INTO leads (nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last,
-                        followup_berikutnya, catatan)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+                        followup_berikutnya, catatan, assigned_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
+             CASE WHEN $8 = '—' OR $8 = '' THEN NULL ELSE NOW() END)
      ON CONFLICT (hp) DO NOTHING
-     RETURNING id, nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last,
-               followup_berikutnya, catatan`,
+     RETURNING ${LEAD_COLS}`,
     [
       input.nama,
       input.hp,
@@ -529,9 +610,9 @@ export async function insertLead(input: Partial<Lead> & { nama: string; hp: stri
       input.followup || null,
       input.catatan ?? '',
     ],
-  )) as (LeadRow & { followup_berikutnya: Date | string | null })[];
+  )) as LeadDbRow[];
   const r = rows[0];
-  return r ? { ...r, followup: isoDate(r.followup_berikutnya) } : null;
+  return r ? toLead(r) : null;
 }
 
 /* — perubahan lead — */
@@ -571,20 +652,53 @@ function buildSet(
   return { sets, values };
 }
 
+/**
+ * Potongan SQL tambahan yang menjaga jam respons tetap jujur.
+ *
+ * Berganti pemilik memutar ulang jamnya: sales yang baru menerima lead belum
+ * merespon siapa pun, dan mewarisi `responded_at` pendahulunya akan membuatnya
+ * kebal SLA. Dikerjakan di dalam pernyataan yang sama, bukan sebagai UPDATE
+ * kedua — dua pernyataan berarti ada jendela waktu saat pemiliknya sudah baru
+ * tetapi jamnya masih milik yang lama.
+ */
+function jejakSla(patch: LeadPatch): string {
+  const bagian: string[] = [];
+  if (patch.sales !== undefined) bagian.push('assigned_at = NOW()', 'responded_at = NULL');
+  // Lead yang bergerak melewati "Baru" jelas sudah disentuh seseorang —
+  // menandainya direspon di sini menghindari SLA memindahkan lead yang sedang
+  // dikerjakan hanya karena sales lupa menekan tombol catat.
+  if (patch.status !== undefined && patch.status !== 'Baru') {
+    bagian.push('responded_at = COALESCE(responded_at, NOW())');
+  }
+  return bagian.length ? `, ${bagian.join(', ')}` : '';
+}
+
 export async function updateLead(id: number, patch: LeadPatch): Promise<LeadRow | null> {
   const { sets, values } = buildSet(patch as Record<string, unknown>, LEAD_PATCH_COLS);
   if (sets.length === 0) return null;
   values.push(id);
   const sql = sqlClient();
   const rows = (await sql.query(
-    `UPDATE leads SET ${sets.join(', ')}, updated_at = NOW()
+    `UPDATE leads SET ${sets.join(', ')}, updated_at = NOW()${jejakSla(patch)}
       WHERE id = $${values.length}
-      RETURNING id, nama, hp, sumber, cluster, budget, skor, status, sales, masuk, last,
-                followup_berikutnya, catatan`,
+      RETURNING ${LEAD_COLS}`,
     values,
-  )) as (LeadRow & { followup_berikutnya: Date | string | null })[];
+  )) as LeadDbRow[];
   const r = rows[0];
-  return r ? { ...r, followup: isoDate(r.followup_berikutnya) } : null;
+  return r ? toLead(r) : null;
+}
+
+/**
+ * Menandai lead sudah direspon pemiliknya. `COALESCE` menjaga waktu respons
+ * *pertama* — itulah yang diukur SLA; panggilan kedua tidak boleh memundurkan
+ * catatan bahwa sales sudah menjawab tepat waktu.
+ */
+export async function tandaiDirespon(id: number): Promise<void> {
+  const sql = sqlClient();
+  await sql.query(
+    'UPDATE leads SET responded_at = COALESCE(responded_at, NOW()), updated_at = NOW() WHERE id = $1',
+    [id],
+  );
 }
 
 /**
@@ -599,7 +713,7 @@ export async function bulkUpdateLeads(ids: number[], patch: LeadPatch): Promise<
   values.push(ids);
   const sql = sqlClient();
   const rows = (await sql.query(
-    `UPDATE leads SET ${sets.join(', ')}, updated_at = NOW()
+    `UPDATE leads SET ${sets.join(', ')}, updated_at = NOW()${jejakSla(patch)}
       WHERE id = ANY($${values.length}::int[])
       RETURNING id`,
     values,
@@ -670,6 +784,271 @@ export async function listActivities(
     [id, Math.min(Math.max(limit, 1), 200)],
   )) as ActivityDbRow[];
   return rows.map(toActivity);
+}
+
+/* — SLA respons lead — */
+
+/** Pengaturan sebagai peta kunci→nilai; kunci yang belum pernah disimpan absen. */
+export async function bacaPengaturan(kunci: string[]): Promise<Record<string, string>> {
+  if (kunci.length === 0) return {};
+  const sql = sqlClient();
+  const rows = (await sql.query('SELECT kunci, nilai FROM settings WHERE kunci = ANY($1::text[])', [
+    kunci,
+  ])) as { kunci: string; nilai: string }[];
+  return Object.fromEntries(rows.map((r) => [r.kunci, r.nilai]));
+}
+
+/**
+ * Sales yang boleh menerima lead, urut nama.
+ *
+ * Sumbernya tabel `users` supaya daftar giliran mengikuti siapa yang benar-benar
+ * bekerja hari ini — bukan senarai tetap di kode. Deployment yang tabel
+ * penggunanya masih kosong jatuh ke `SALES_NAMES`, karena mesin yang berhenti
+ * memindahkan lead hanya karena User Management belum diisi akan gagal persis
+ * pada hari pertama pemakaian.
+ */
+export async function daftarSalesAktif(): Promise<string[]> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT nama FROM users
+      WHERE aktif = TRUE AND peran ILIKE '%sales executive%'
+      ORDER BY nama ASC`,
+  )) as { nama: string }[];
+  return rows.length > 0 ? rows.map((r) => r.nama) : [...SALES_NAMES];
+}
+
+export interface Kelalaian {
+  id: number;
+  sales: string;
+  leadId: number | null;
+  leadNama: string;
+  giliran: number;
+  ditugaskanPada: string;
+  menit: number;
+  pelanggaran: boolean;
+  pelanggaranPada: string | null;
+  dimaafkan: boolean;
+  createdAt: string;
+}
+
+const toKelalaian = (r: Record<string, unknown>): Kelalaian => ({
+  id: r.id as number,
+  sales: r.sales as string,
+  leadId: (r.lead_id as number | null) ?? null,
+  leadNama: (r.lead_nama as string) ?? '',
+  giliran: Number(r.giliran ?? 0),
+  ditugaskanPada: isoWaktu(r.ditugaskan_pada as Date | string | null) ?? '',
+  menit: Number(r.menit ?? 0),
+  pelanggaran: Boolean(r.pelanggaran),
+  pelanggaranPada: isoWaktu(r.pelanggaran_pada as Date | string | null),
+  dimaafkan: Boolean(r.dimaafkan),
+  createdAt: isoWaktu(r.created_at as Date | string | null) ?? '',
+});
+
+const KELALAIAN_COLS = `id, sales, lead_id, lead_nama, giliran, ditugaskan_pada, menit,
+  pelanggaran, pelanggaran_pada, dimaafkan, created_at`;
+
+/**
+ * Lead yang jam responsnya sudah lewat batas.
+ *
+ * Lead yang sudah dijawab, yang belum punya pemilik, dan yang tahapnya sudah
+ * selesai tidak ikut: memindahkan lead yang sudah closing atau yang sudah
+ * dinyatakan hilang hanya membuat gaduh tanpa menolong siapa pun.
+ */
+export async function leadsLewatTenggat(menit: number, limit = 200): Promise<
+  { id: number; nama: string; sales: string; giliran: number; assignedAt: string; menit: number }[]
+> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT id, nama, sales, transfer_count, assigned_at,
+            FLOOR(EXTRACT(EPOCH FROM (NOW() - assigned_at)) / 60)::int AS menit
+       FROM leads
+      WHERE arsip = FALSE
+        AND responded_at IS NULL
+        AND assigned_at IS NOT NULL
+        AND sales <> '—' AND sales <> ''
+        AND status <> ALL($2::text[])
+        AND NOW() - assigned_at >= make_interval(mins => $1::int)
+      ORDER BY assigned_at ASC
+      LIMIT $3`,
+    [menit, [...TAHAP_SELESAI], Math.min(Math.max(limit, 1), 500)],
+  )) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: r.id as number,
+    nama: r.nama as string,
+    sales: r.sales as string,
+    giliran: Number(r.transfer_count ?? 0),
+    assignedAt: isoWaktu(r.assigned_at as Date | string | null) ?? '',
+    menit: Number(r.menit ?? 0),
+  }));
+}
+
+/**
+ * Mencatat bahwa seorang sales melewatkan batas respons sebuah lead.
+ *
+ * Baris ini belum berarti pelanggaran — ia baru menjadi pelanggaran bila sales
+ * tetap tidak menghubungi konsumennya sampai ambang kedua terlewat. Kuncinya
+ * (sales, lead, giliran) membuat sapuan berulang tidak menggandakan catatan.
+ */
+export async function catatKelalaian(k: {
+  sales: string;
+  leadId: number;
+  leadNama: string;
+  giliran: number;
+  ditugaskanPada: string;
+  menit: number;
+}): Promise<boolean> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `INSERT INTO sla_pelanggaran (sales, lead_id, lead_nama, giliran, ditugaskan_pada, menit)
+     VALUES ($1,$2,$3,$4,$5,$6)
+     ON CONFLICT (sales, lead_id, giliran) DO NOTHING
+     RETURNING id`,
+    [k.sales, k.leadId, k.leadNama, k.giliran, k.ditugaskanPada, k.menit],
+  )) as { id: number }[];
+  return rows.length > 0;
+}
+
+/**
+ * Menaikkan kelalaian yang sudah lewat ambang kedua menjadi pelanggaran.
+ *
+ * Yang menyelamatkan sales dari pelanggaran adalah aktivitas atas lead itu
+ * **atas namanya sendiri**: lead boleh saja sudah berpindah, tetapi sales yang
+ * tetap menelepon konsumennya sudah melakukan pekerjaan yang diminta, dan
+ * menghukumnya karena kalah cepat dengan mesin akan mengajarkan hal yang salah.
+ */
+export async function promosikanPelanggaran(menit: number): Promise<Kelalaian[]> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `UPDATE sla_pelanggaran p
+        SET pelanggaran = TRUE,
+            pelanggaran_pada = NOW(),
+            menit = FLOOR(EXTRACT(EPOCH FROM (NOW() - p.ditugaskan_pada)) / 60)::int
+      WHERE p.pelanggaran = FALSE
+        AND p.dimaafkan = FALSE
+        AND NOW() - p.ditugaskan_pada >= make_interval(mins => $1::int)
+        AND NOT EXISTS (
+              SELECT 1 FROM activities a
+               WHERE a.lead_id = p.lead_id
+                 AND a.oleh = p.sales
+                 AND a.tipe <> 'Sistem'
+                 AND a.created_at >= p.ditugaskan_pada)
+      RETURNING ${KELALAIAN_COLS}`,
+    [menit],
+  )) as Record<string, unknown>[];
+  return rows.map(toKelalaian);
+}
+
+/** Kelalaian yang sudah dijawab sebelum ambang kedua — dibersihkan, bukan disimpan. */
+export async function bersihkanKelalaianTerjawab(): Promise<number> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `DELETE FROM sla_pelanggaran p
+      WHERE p.pelanggaran = FALSE
+        AND EXISTS (
+              SELECT 1 FROM activities a
+               WHERE a.lead_id = p.lead_id
+                 AND a.oleh = p.sales
+                 AND a.tipe <> 'Sistem'
+                 AND a.created_at >= p.ditugaskan_pada)
+      RETURNING id`,
+  )) as { id: number }[];
+  return rows.length;
+}
+
+/**
+ * Memindahkan lead ke sales berikutnya.
+ *
+ * Syarat `sales = $2` bukan hiasan: dua sapuan yang berjalan bersamaan — cron
+ * dan sebuah tab peramban — bisa sama-sama memutuskan memindahkan lead yang
+ * sama, dan tanpa syarat itu yang kedua akan memindahkannya sekali lagi dari
+ * pemilik yang sudah bukan pemiliknya.
+ */
+export async function pindahLead(id: number, dari: string, ke: string): Promise<LeadRow | null> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `UPDATE leads
+        SET sales = $3,
+            assigned_at = NOW(),
+            responded_at = NULL,
+            transfer_count = transfer_count + 1,
+            updated_at = NOW()
+      WHERE id = $1 AND sales = $2 AND responded_at IS NULL
+      RETURNING ${LEAD_COLS}`,
+    [id, dari, ke],
+  )) as LeadDbRow[];
+  return rows[0] ? toLead(rows[0]) : null;
+}
+
+/**
+ * Mengembalikan lead ke kolam belum-ter-assign.
+ *
+ * Dipakai saat lead sudah berkeliling satu putaran penuh tanpa direspon siapa
+ * pun, dan saat tidak ada satu pun sales yang bisa menerimanya. Lead di kolam
+ * berhenti menghitung SLA dan muncul di layar Lead Assignment — keputusannya
+ * dikembalikan kepada supervisor, yang memang satu-satunya yang bisa
+ * menyelesaikannya.
+ */
+export async function kembalikanKeKolam(id: number, dari: string): Promise<LeadRow | null> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `UPDATE leads
+        SET sales = '—', assigned_at = NULL, responded_at = NULL, updated_at = NOW()
+      WHERE id = $1 AND sales = $2 AND responded_at IS NULL
+      RETURNING ${LEAD_COLS}`,
+    [id, dari],
+  )) as LeadDbRow[];
+  return rows[0] ? toLead(rows[0]) : null;
+}
+
+/** Seluruh kelalaian yang masih berlaku, terbaru dulu. */
+export async function listKelalaian(limit = 300): Promise<Kelalaian[]> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT ${KELALAIAN_COLS} FROM sla_pelanggaran
+      WHERE dimaafkan = FALSE
+      ORDER BY created_at DESC, id DESC
+      LIMIT $1`,
+    [Math.min(Math.max(limit, 1), 1000)],
+  )) as Record<string, unknown>[];
+  return rows.map(toKelalaian);
+}
+
+/**
+ * Nama sales yang akunnya sedang beku.
+ *
+ * Keadaan beku **diturunkan**, bukan disimpan sebagai kolom: satu-satunya
+ * kebenarannya adalah jumlah pelanggaran yang belum dimaafkan. Menyimpannya
+ * juga di baris pengguna berarti menunggu keduanya berbeda — dan yang
+ * ditampilkan biasanya yang salah.
+ */
+export async function salesBeku(bekuStrike: number): Promise<string[]> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT sales FROM sla_pelanggaran
+      WHERE pelanggaran = TRUE AND dimaafkan = FALSE
+      GROUP BY sales HAVING COUNT(*) >= $1::int`,
+    [Math.max(1, bekuStrike)],
+  )) as { sales: string }[];
+  return rows.map((r) => r.sales);
+}
+
+/**
+ * Mencairkan pembekuan: seluruh pelanggaran aktif sales itu dimaafkan.
+ *
+ * Memaafkan, bukan menghapus. Baris yang sudah terjadi tetap tersimpan supaya
+ * riwayatnya bisa dibaca saat pola yang sama terulang bulan depan.
+ */
+export async function cairkanBeku(sales: string, oleh: string): Promise<number> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `UPDATE sla_pelanggaran
+        SET dimaafkan = TRUE, dimaafkan_oleh = $2, dimaafkan_pada = NOW()
+      WHERE sales = $1 AND dimaafkan = FALSE
+      RETURNING id`,
+    [sales, oleh],
+  )) as { id: number }[];
+  return rows.length;
 }
 
 /* — customer — */

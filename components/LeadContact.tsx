@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useApp } from '@/lib/app-state';
+import { useApp, useUser } from '@/lib/app-state';
 import { tautanTelepon, tautanWa, templatWa } from '@/lib/contact';
 import type { Activity } from '@/lib/db';
 import type { LeadView } from '@/lib/lead';
@@ -21,6 +21,7 @@ const MUTED = 'color-mix(in srgb, var(--color-text) 55%, transparent)';
  */
 export function ContactButtons({ lead, block }: { lead: LeadView; block?: boolean }) {
   const { flash } = useApp();
+  const user = useUser();
   const wa = tautanWa(lead.hp, templatWa(lead));
   const tel = tautanTelepon(lead.hp);
 
@@ -30,12 +31,15 @@ export function ContactButtons({ lead, block }: { lead: LeadView; block?: boolea
       void fetch('/api/activities', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ leadId: lead.id, tipe, ringkasan }),
+        // `oleh` bukan hiasan: mesin SLA membaca kolom ini untuk memutuskan
+        // sales mana yang benar-benar menghubungi konsumennya, dan aktivitas
+        // tanpa nama tidak membebaskan siapa pun dari pelanggaran.
+        body: JSON.stringify({ leadId: lead.id, tipe, ringkasan, oleh: user.name }),
       }).catch(() => {
         /* pencatatan gagal tidak boleh menghalangi panggilan yang sudah dibuka */
       });
     },
-    [lead.id],
+    [lead.id, user.name],
   );
 
   const gaya: React.CSSProperties = { flex: block ? 1 : undefined, textDecoration: 'none' };
@@ -109,6 +113,7 @@ function waktu(iso: string): string {
 
 export function LeadTimeline({ lead, compact }: { lead: LeadView; compact?: boolean }) {
   const { flash } = useApp();
+  const user = useUser();
   const [items, setItems] = useState<Activity[]>([]);
   const [catatan, setCatatan] = useState('');
   const [saving, setSaving] = useState(false);
@@ -142,7 +147,7 @@ export function LeadTimeline({ lead, compact }: { lead: LeadView; compact?: bool
       const r = await fetch('/api/activities', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ leadId: lead.id, tipe: 'Catatan', ringkasan: catatan.trim() }),
+        body: JSON.stringify({ leadId: lead.id, tipe: 'Catatan', ringkasan: catatan.trim(), oleh: user.name }),
       });
       const d = (await r.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
       if (!r.ok || !d?.ok) {

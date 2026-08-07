@@ -8,7 +8,7 @@
 import { NextResponse } from 'next/server';
 import { guard } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
-import { insertActivity, listActivities, updateLead, withSchema } from '@/lib/db';
+import { insertActivity, listActivities, tandaiDirespon, updateLead, withSchema } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -78,6 +78,12 @@ export async function POST(req: Request) {
     // kalau dipisah, sales bisa mencatat hasil lalu lupa menjadwalkan.
     let lead = null;
     if (leadId) {
+      // Aktivitas apa pun selain 'Sistem' adalah manusia yang menyentuh lead
+      // ini — itulah "respons" yang diukur SLA (`lib/sla.ts`). Menandainya di
+      // sini, bukan di layar, membuat setiap jalan menuju konsumen ikut
+      // menghentikan jamnya: tombol WhatsApp, tombol telepon, catat hasil.
+      if (activity.tipe !== 'Sistem') await tandaiDirespon(leadId);
+
       const patch: Record<string, unknown> = { last: `${activity.tipe} · ${ringkasan}`.slice(0, 200) };
       if (typeof b.followup === 'string' && TANGGAL.test(b.followup)) patch.followup = b.followup;
       else if (b.followup === null) patch.followup = null;

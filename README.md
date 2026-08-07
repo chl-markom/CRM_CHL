@@ -41,6 +41,23 @@ Fase 1; aman ditekan berulang kali.
 integrasi lain. Halaman aplikasi sendiri tidak diwajibkan membawanya: peramban
 tidak punya tempat aman untuk menyimpan kunci itu.
 
+## SLA respons lead
+
+Lead yang tidak direspon **5 menit** pindah sendiri ke sales berikutnya, dan
+sales yang melewatkannya mendapat notifikasi. Lewat **15 menit** kelalaian itu
+tercatat sebagai pelanggaran; **3 pelanggaran** membekukan akun sales sampai
+supervisor mencairkannya di **User Management**.
+
+Ketiga angka itu keputusan bisnis, bukan angka yang dikunci di kode: ubah di
+layar **Settings** (`sla_respons_menit`, `sla_beku_menit`, `sla_beku_strike`,
+plus saklar `sla_aktif`), dan pemeriksaan berikutnya sudah memakai yang baru —
+tanpa deploy ulang.
+
+Mesinnya dijalankan Vercel Cron tiap menit (`vercel.json`) dan juga oleh setiap
+tab aplikasi yang terbuka. Bila `CRM_API_KEY` diisi, isi `CRON_SECRET` dengan
+nilai yang sama supaya cron ikut diterima. Rinciannya di
+[`IMPLEMENTATION.md`](./IMPLEMENTATION.md#sla-respons-pemindahan-lead--pembekuan-akun).
+
 ## Dokumentasi
 
 Detail arsitektur, peta layar, dan catatan implementasi ada di

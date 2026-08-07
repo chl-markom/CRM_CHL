@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/app-state';
 import { hariKeFollowup, labelFollowup } from '@/lib/customer';
+import { useSlaNotifikasi } from '@/lib/use-sla';
 import Icon from './Icon';
 
 /**
@@ -28,6 +29,7 @@ interface Item {
 export default function Notifications() {
   const router = useRouter();
   const { leads } = useApp();
+  const sla = useSlaNotifikasi();
   const [buka, setBuka] = useState(false);
   const kotak = useRef<HTMLDivElement>(null);
 
@@ -48,7 +50,16 @@ export default function Notifications() {
   }, [buka]);
 
   const items = useMemo<Item[]>(() => {
-    const out: Item[] = [];
+    // SLA respons lebih dulu, dan sengaja: sisanya diukur dalam hitungan hari,
+    // yang ini dalam hitungan menit — konsumen di ujung sana sedang menunggu
+    // sementara daftar ini dibaca.
+    const out: Item[] = sla.slice(0, 6).map((n) => ({
+      ikon: n.ikon,
+      warna: n.warna,
+      judul: n.judul,
+      detail: n.detail,
+      href: n.href,
+    }));
 
     const terlambat = leads.filter((l) => {
       const d = hariKeFollowup(l.followup ?? null);
@@ -87,7 +98,10 @@ export default function Notifications() {
     }
 
     return out;
-  }, [leads]);
+  }, [leads, sla]);
+
+  /** Titik merah, bukan kuning, bila ada yang diukur dalam menit. */
+  const mendesak = sla.some((n) => n.kelompok === 'Perlu tindakan');
 
   return (
     <div style={{ position: 'relative' }} ref={kotak}>
@@ -106,10 +120,10 @@ export default function Notifications() {
               position: 'absolute',
               top: 5,
               right: 6,
-              width: 7,
-              height: 7,
+              width: mendesak ? 9 : 7,
+              height: mendesak ? 9 : 7,
               borderRadius: '50%',
-              background: 'var(--color-accent-2)',
+              background: mendesak ? 'var(--color-accent-2)' : 'var(--color-process-yellow)',
             }}
           />
         )}

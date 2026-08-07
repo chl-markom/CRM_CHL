@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useApp, type LeadRow } from '@/lib/app-state';
+import { useApp, useUser, type LeadRow } from '@/lib/app-state';
 import { hariKeFollowup, labelFollowup } from '@/lib/customer';
 import { tautanTelepon, tautanWa, templatWa } from '@/lib/contact';
 import { skorLabel, skorTag } from '@/lib/data';
@@ -28,6 +28,7 @@ function tanggalPlus(hari: number): string {
 
 export default function FollowUpScreen() {
   const { flash, leads, leadsSource, reloadLeads } = useApp();
+  const user = useUser();
   // Kunci baris: id bila ada, nomor HP bila belum tersimpan di database.
   // Memakai id saja membuat tombol pada data contoh diam tanpa penjelasan.
   const [buka, setBuka] = useState<string | null>(null);
@@ -78,6 +79,7 @@ export default function FollowUpScreen() {
           leadId: lead.id,
           tipe: 'Catatan',
           ringkasan: hasil.trim(),
+          oleh: user.name,
           // Mencatat hasil dan menjadwalkan ulang adalah satu gerakan — kalau
           // dipisah, sales mencatat lalu lupa menjadwalkan.
           followup: jadwal || null,

@@ -47,7 +47,11 @@ tersendiri — persis seperti pada mockup.
 - `lib/db.ts` — klien Neon, skema, kueri, dan uji koneksi.
 - `lib/blob.ts` — unggahan ke Vercel Blob dan uji koneksi.
 - `lib/api-guard.ts` — penjaga endpoint yang mengubah data.
-- `app/api/` — `health`, `setup`, `leads`, `upload`, `assets`.
+- `lib/sla.ts` — ambang SLA respons, hitungan menit, dan urutan giliran sales (dipakai server & layar).
+- `lib/sla-engine.ts` — satu sapuan penuh: pindahkan, catat pelanggaran, bekukan.
+- `lib/use-sla.ts` — notifikasi SLA, diturunkan sekali untuk lonceng dan layar Notifications.
+- `app/api/` — `health`, `setup`, `leads`, `upload`, `assets`, `sla`.
+- `vercel.json` — jadwal cron yang menjalankan mesin SLA tiap menit.
 
 ## Layanan
 
@@ -71,7 +75,10 @@ atau sedang tidak menjawab.
 | `PATCH /api/leads/[id]` | Ubah tahap, sales, skor, jadwal, catatan, arsip — tiap perubahan tercatat di riwayat. |
 | `POST /api/leads/bulk` | Aksi massal: assign, ubah tahap, arsipkan. Satu pernyataan `UPDATE`. |
 | `POST /api/leads/import` | Impor CSV; nomor HP ganda dilewati, bukan menggagalkan berkas. |
-| `GET/POST /api/activities` | Riwayat aktivitas lead & customer. |
+| `GET/POST /api/activities` | Riwayat aktivitas lead & customer. Aktivitas non-Sistem menghentikan jam SLA lead. |
+| `GET /api/sla` | Ambang yang berlaku, pelanggaran per sales, siapa yang beku. |
+| `POST /api/sla` | `{aksi:'jalankan'}` menyapu SLA; `{aksi:'cairkan', sales}` mencairkan akun beku. |
+| `GET /api/sla?jalankan=1` | Jalur penjadwal (Vercel Cron hanya bisa GET). Ditolak bila datang dari peramban. |
 
 ## Tombol yang bekerja
 
@@ -87,7 +94,8 @@ bekerja:
 | Detail Lead & panel samping | WhatsApp/telepon nyata, riwayat dari database, simpan catatan |
 | Konversi ke Booking | Membuat customer dari lead, menautkan `lead_id`, memindahkan lead ke Booking, menandai diskon lewat batas |
 | Database Customer | Cari, saring, ubah tahap/KPR/jadwal/dokumen, tambah customer, ekspor CSV |
-| Topbar | Lonceng notifikasi berisi follow up terlambat, lead belum di-assign, lead baru belum dihubungi |
+| Topbar | Lonceng notifikasi berisi follow up terlambat, lead belum di-assign, lead baru belum dihubungi, dan lead yang lewat batas respons |
+| SLA respons | Lead tak direspon 5 menit pindah ke sales berikutnya; 15 menit menjadi pelanggaran; 3 pelanggaran membekukan akun |
 
 **Notifikasi diturunkan, bukan disimpan.** Semua yang perlu diberitahukan sudah
 terbaca dari lead. Tabel notifikasi terpisah hanya akan menyimpan salinan yang
@@ -141,9 +149,117 @@ validasinya berubah. Kolom yang boleh ditulis dibatasi daftar putih per tabel.
 
 **Dua hal yang tercatat tapi belum berjalan sendiri**, dan disebutkan
 terang-terangan di layarnya masing-masing: aturan **Automation** tersimpan dan
-bisa dinyalakan tetapi belum ada penjadwal yang menjalankannya, dan **peran
-pengguna** masih catatan karena aplikasi ini belum punya autentikasi. Menampilkan
-keduanya seolah-olah sudah aktif akan menyesatkan.
+bisa dinyalakan tetapi belum ada yang menjalankannya, dan **peran pengguna**
+masih catatan karena aplikasi ini belum punya autentikasi. Menampilkan keduanya
+seolah-olah sudah aktif akan menyesatkan.
+
+Satu aturan otomatis kini benar-benar berjalan, dan sengaja tidak lewat layar
+Automation: **SLA respons lead** — pemindahan ke sales berikutnya dan pembekuan
+akun. Ia punya penjadwalnya sendiri (`vercel.json` + pemicu dari tab yang
+terbuka) dan ambangnya di layar Settings; menaruhnya di antara aturan yang belum
+jalan hanya akan mengaburkan mana yang aktif dan mana yang tidak.
+
+## SLA respons: pemindahan lead & pembekuan akun
+
+Tiga aturan yang saling menyambung, dan urutannya penting:
+
+| Menit | Yang terjadi |
+| --- | --- |
+| **5** | Lead yang belum direspon pemiliknya **dipindahkan ke sales berikutnya**, dan sales yang melewatkannya **mendapat notifikasi**. |
+| **15** | Bila sales itu tetap tidak menyentuh lead tersebut, kelalaiannya naik menjadi **pelanggaran** yang tercatat. |
+| **3 pelanggaran** | Akun sales **dibekukan** — berhenti menerima lead sampai supervisor mencairkannya. |
+
+**Kenapa dua ambang, bukan satu.** Memindahkan lead pada menit ke-5 adalah
+tindakan untuk *konsumen*: ia sedang menunggu, dan lima menit sudah lama.
+Membekukan akun adalah tindakan terhadap *sales*, dan itu tidak pantas
+dijatuhkan karena satu telepon terlambat lima menit. Jarak sepuluh menit di
+antaranya adalah kesempatan: sales yang tetap menghubungi konsumennya setelah
+leadnya berpindah **tidak** mendapat pelanggaran — yang membebaskannya adalah
+aktivitas atas lead itu atas namanya sendiri.
+
+**Angkanya bisa diubah kapan saja, tanpa deploy.** Lima, lima belas, dan tiga
+adalah keputusan bisnis, dan keputusan bisnis berubah. Ketiganya — beserta
+saklar nyala/mati dan batas putaran — dibaca dari tabel `settings` **setiap kali
+mesin berjalan** dan diubah dari layar **Settings**; nilai baru berlaku pada
+pemeriksaan berikutnya, paling lama satu menit kemudian, termasuk atas lead yang
+jamnya sedang berjalan. Nilai yang cacat (nol, negatif, bukan angka) diabaikan
+dan diganti bawaannya — satu salah ketik tidak boleh mematikan aturan tanpa ada
+yang menyadarinya. Ambang pembekuan juga tidak bisa disetel lebih cepat daripada
+ambang pemindahan, karena pelanggaran yang tercatat sebelum leadnya berpindah
+membuat angka di layar berhenti punya arti.
+
+| Kunci `settings` | Bawaan | Arti |
+| --- | --- | --- |
+| `sla_aktif` | `ya` | Saklar utama. `tidak` menghentikan pemindahan dan pencatatan pelanggaran. |
+| `sla_respons_menit` | `5` | Menit tanpa respons sebelum lead pindah. |
+| `sla_beku_menit` | `15` | Menit tanpa respons sebelum kelalaian menjadi pelanggaran. |
+| `sla_beku_strike` | `3` | Pelanggaran aktif yang membekukan akun. |
+| `sla_maks_putaran` | `1` | Putaran penuh daftar sales sebelum lead dikembalikan ke kolam. |
+
+**Jam responsnya milik pemilik sekarang, bukan milik lead.** `assigned_at`
+dicatat saat lead menjadi milik seorang sales — bukan saat lead masuk — dan
+setiap pemindahan memutar ulang jamnya sekaligus mengosongkan `responded_at`.
+Mewariskan respons pendahulunya akan membuat pemilik baru kebal SLA.
+
+**"Sales berikutnya", bukan "sales paling ringan".** Lead yang sudah menunggu
+lima menit tidak boleh menunggu lagi sementara sistem menimbang beban.
+Gilirannya melingkar menurut daftar `users` yang aktif berperan Sales Executive
+— jadi daftar giliran mengikuti siapa yang benar-benar bekerja hari ini, bukan
+senarai tetap di kode. Akun beku dan nonaktif dilewati: memberi lead kepada
+akun beku berarti membekukannya untuk apa-apa.
+
+**Lead tidak berputar selamanya.** Setelah satu putaran penuh tanpa direspon
+siapa pun, lead dikembalikan ke kolam Lead Assignment dan jamnya berhenti —
+keputusannya diserahkan kepada supervisor, satu-satunya yang bisa
+menyelesaikannya. Bila *semua* sales sedang beku, lead ditahan di tempat dan
+dilaporkan sebagai "tertahan", bukan dipindahkan kepada akun yang tidak akan
+menjawabnya.
+
+**Beku diturunkan, tidak disimpan.** Tidak ada kolom `beku` di tabel pengguna:
+keadaannya adalah jumlah pelanggaran yang belum dimaafkan, dihitung saat
+dibutuhkan. Menyimpannya di dua tempat berarti menunggu keduanya berbeda.
+Mencairkan berarti **memaafkan**, bukan menghapus — barisnya tetap tersimpan
+supaya polanya masih terbaca bulan depan. Pembekuan juga ditegakkan di sisi
+server, bukan hanya dengan menonaktifkan tombol: `PATCH /api/leads/[id]` dan
+`POST /api/leads/bulk` membalas `409` bila tujuannya akun beku.
+
+**Yang disimpan hanya satu tabel**, `sla_pelanggaran`, dan alasannya tunggal:
+memindahkan lead memutar ulang jam pada barisnya, jadi bukti bahwa sales
+sebelumnya melewatkan batas waktu akan lenyap begitu lead berpindah. Selebihnya
+tetap diturunkan. Kunci unik `(sales, lead_id, giliran)` membuat sapuan yang
+berjalan berulang kali tidak menumpuk pelanggaran atas kelalaian yang sama.
+
+**Notifikasi** muncul di lonceng topbar dan layar Notifications, diturunkan dari
+lead yang sama — bukan tabel notifikasi tersendiri. Sebagai sales yang tampil
+hanya lead miliknya sendiri (peringatan hanya berguna bagi yang bisa
+menindaklanjutinya) berikut peringatan dini dua menit sebelum lead berpindah;
+sebagai supervisor, seluruh tim beserta status pembekuannya. Hitungan menitnya
+berdenyut sendiri tiap setengah menit — angka yang membeku sampai halaman dimuat
+ulang lebih menyesatkan daripada tidak ada angka.
+
+**Siapa yang menjalankannya.** Aplikasi ini tidak punya penjadwal sendiri, jadi
+mesinnya dipicu dua arah: `vercel.json` menyuruh Vercel Cron memanggil
+`/api/sla?jalankan=1` tiap menit, dan setiap tab yang terbuka menyapu tiap satu
+menit selama tabnya terlihat. Keduanya memanggil mesin yang sama, dan mesin itu
+**idempoten** — kunci unik pada tabel pelanggaran dan syarat `sales = pemilik
+lama` pada setiap pemindahan membuat dua pemicu yang bertemu pada detik yang
+sama tidak memindahkan lead dua kali. Batasnya disebut apa adanya: bila tidak
+ada tab terbuka dan cron tidak jalan (paket Hobby hanya sekali sehari), tidak
+ada yang bergerak — sapuan berikutnya tetap menemukan seluruh lead yang
+tertunda, hanya terlambat, tidak hilang.
+
+**Yang menghentikan jam** adalah aktivitas non-Sistem atas lead: tombol
+WhatsApp, tombol telepon, "Catat hasil", catatan di timeline, perpindahan tahap
+melewati "Baru", atau `PATCH {direspon:true}`. Semuanya mencatat `oleh` — mesin
+membaca kolom itu untuk memutuskan sales mana yang benar-benar menghubungi
+konsumennya, dan baris bertanda `Sistem` adalah tulisan mesin itu sendiri, jadi
+ia tidak membebaskan siapa pun.
+
+**Layarnya sengaja tidak baru.** Menu di sidebar dikunci PRD v2.0 §4, jadi
+mekanisme ini menumpang pada layar yang sudah ada dan memang tempatnya: jam
+respons yang sedang berjalan dan beban/pembekuan sales di **Lead Assignment**,
+status beku dan tombol cairkan di **User Management**, ambangnya di
+**Settings**, peringatannya di **Notifications** dan lonceng topbar.
 
 ## Analisis lead dengan AI
 
