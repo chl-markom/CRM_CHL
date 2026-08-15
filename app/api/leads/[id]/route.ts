@@ -10,7 +10,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { guard } from '@/lib/api-guard';
+import { guardSesi } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
 import { insertActivity, listActivities, updateLead, type LeadPatch } from '@/lib/db';
 import { LEAD_STAGES } from '@/lib/data';
@@ -34,7 +34,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 }
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const allowed = guard(req);
+  const allowed = await guardSesi(req);
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }

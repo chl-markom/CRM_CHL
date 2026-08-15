@@ -7,7 +7,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { guard } from '@/lib/api-guard';
+import { guardSesi } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
 import { bulkUpdateLeads, insertActivity, type LeadPatch } from '@/lib/db';
 import { LEAD_STAGES } from '@/lib/data';
@@ -18,7 +18,7 @@ export const dynamic = 'force-dynamic';
 const MAX_IDS = 500;
 
 export async function POST(req: Request) {
-  const allowed = guard(req);
+  const allowed = await guardSesi(req);
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }

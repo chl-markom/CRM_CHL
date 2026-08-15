@@ -3,16 +3,47 @@
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { useApp } from '@/lib/app-state';
+import type { Pengguna } from '@/lib/pengguna';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 import LeadDrawer from './LeadDrawer';
 import BookingDialog from './BookingDialog';
 import Icon from './Icon';
 
-export default function AppShell({ children }: { children: ReactNode }) {
+/**
+ * Kerangka aplikasi: sidebar, topbar, dan isinya.
+ *
+ * Dua keadaan tidak mendapat kerangka itu — layar login, dan permintaan mana
+ * pun yang belum punya sesi. Keduanya digambar polos. Bukan sekadar soal
+ * tampilan: sidebar berisi nama menu yang belum tentu boleh dibuka orangnya,
+ * dan topbar menampilkan nama pengguna yang saat itu belum ada.
+ */
+export default function AppShell({
+  pengguna = null,
+  children,
+}: {
+  pengguna?: Pengguna | null;
+  children: ReactNode;
+}) {
   const pathname = usePathname();
   const { theme, drawer, leadMode, dialog, toast } = useApp();
   const drawerOpen = leadMode === 'drawer' && drawer != null && !pathname.startsWith('/leads/detail');
+
+  if (pengguna == null || pathname === '/login') {
+    return (
+      <div
+        data-theme={theme}
+        style={{
+          minHeight: '100vh',
+          background: 'var(--color-bg)',
+          color: 'var(--color-text)',
+          fontFamily: 'var(--font-body)',
+        }}
+      >
+        {children}
+      </div>
+    );
+  }
 
   return (
     <div

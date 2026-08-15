@@ -21,6 +21,7 @@ interface ServiceState {
   error?: string;
   latencyMs?: number;
   version?: string;
+  secretDiturunkan?: boolean;
   host?: string;
   name?: string;
   tables?: string[];
@@ -38,6 +39,7 @@ interface Health {
   checkedAt: string;
   services: {
     database: ServiceState;
+    auth: ServiceState;
     blob: ServiceState;
     apiKey: ServiceState;
     openai: ServiceState;
@@ -104,6 +106,7 @@ export default function SetupScreen() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | null>(null);
+  const [akunBaru, setAkunBaru] = useState<{ nama: string; username: string; akses: string; kataSandi?: string }[]>([]);
 
   const check = useCallback(async () => {
     setLoading(true);
@@ -127,13 +130,21 @@ export default function SetupScreen() {
   const runSetup = useCallback(async () => {
     setBusy(true);
     setResult(null);
+    setAkunBaru([]);
     try {
       const r = await fetch('/api/setup', { method: 'POST' });
       type Seeded = { inserted: number; skipped: boolean };
+      type Akun = { nama: string; username: string; akses: string; kataSandi?: string };
       const d = (await r.json()) as {
         ok?: boolean;
         error?: string;
-        seeded?: { leads: Seeded; customers: Seeded; inventaris: Seeded; operasional: Seeded };
+        seeded?: {
+          leads: Seeded;
+          customers: Seeded;
+          inventaris: Seeded;
+          operasional: Seeded;
+          akun?: { akun: Akun[]; dilewati: number };
+        };
         leadCount?: number;
         customerCount?: number;
       };
@@ -152,6 +163,9 @@ export default function SetupScreen() {
           lapor(d.seeded?.operasional, 'pengguna', 0),
         ];
         setResult(`Tabel siap. ${bagian.join(' · ')}. Tidak ada data yang ditimpa.`);
+        // Kata sandi awal hanya bisa dibaca di sini, sekali, oleh yang menekan
+        // tombolnya — setelah ini yang tersimpan cuma hash-nya.
+        setAkunBaru(d.seeded?.akun?.akun.filter((a) => a.kataSandi) ?? []);
       }
     } catch (e) {
       setResult(e instanceof Error ? e.message : String(e));
@@ -178,6 +192,17 @@ export default function SetupScreen() {
     : s.blob.ok
       ? 'Terhubung. Gambar yang dijatuhkan ke slot siteplan akan tersimpan permanen.'
       : (s.blob.error ?? 'Tidak bisa terhubung.');
+
+  const authTone: Tone = !s?.auth.configured ? 'warn' : s.auth.ok ? 'ok' : 'bad';
+  const authNote = !s?.auth.configured
+    ? 'Tidak ada login: akun disimpan di Neon, jadi tanpa DATABASE_URL tidak ada kredensial yang bisa diperiksa. Aplikasi terbuka untuk siapa pun yang tahu alamatnya — cukup untuk prototipe lokal, tidak untuk dipakai sungguhan.'
+    : s.auth.count === 0
+      ? 'Login aktif, tapi belum ada satu pun akun yang punya username dan kata sandi — tak seorang pun bisa masuk. Tekan “Siapkan database” untuk membuat akun awal dari daftar pengguna.'
+      : s.auth.count == null
+        ? (s.auth.error ?? 'Login aktif, tapi jumlah akunnya belum bisa dibaca — perbaiki dulu koneksi database di baris atas.')
+        : s.auth.error
+          ? s.auth.error
+          : 'Login aktif. Halaman dan endpoint yang mengubah data menolak permintaan tanpa sesi, dan menu manajemen ditolak untuk akun sales.';
 
   const keyTone: Tone = s?.apiKey.configured ? 'ok' : 'warn';
   const keyNote = s?.apiKey.configured
@@ -223,6 +248,50 @@ export default function SetupScreen() {
         </div>
       )}
 
+      {akunBaru.length > 0 && (
+        <div
+          style={{
+            marginTop: 10,
+            padding: '12px 14px',
+            border: '1px solid var(--color-divider)',
+            background: 'var(--color-surface)',
+          }}
+        >
+          <div style={{ fontFamily: 'var(--font-heading)', fontWeight: 600, fontSize: 14 }}>
+            {akunBaru.length} akun dibuat — catat sekarang
+          </div>
+          <p style={{ margin: '4px 0 10px', fontSize: 12.5, lineHeight: 1.5, color: MUTED }}>
+            Kata sandi hanya tampil sekali di sini; yang tersimpan di database cuma hash-nya, dan tidak ada
+            yang bisa membacanya kembali. Bagikan ke masing-masing orang, lalu minta mereka menggantinya
+            lewat menu akun di pojok kanan atas.
+          </p>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+            <thead>
+              <tr style={{ textAlign: 'left', color: MUTED }}>
+                <th style={{ padding: '4px 8px 4px 0', fontWeight: 400 }}>Nama</th>
+                <th style={{ padding: '4px 8px 4px 0', fontWeight: 400 }}>Username</th>
+                <th style={{ padding: '4px 8px 4px 0', fontWeight: 400 }}>Kata sandi</th>
+                <th style={{ padding: '4px 0', fontWeight: 400 }}>Akses</th>
+              </tr>
+            </thead>
+            <tbody>
+              {akunBaru.map((a) => (
+                <tr key={a.username} style={{ borderTop: '1px solid var(--color-divider)' }}>
+                  <td style={{ padding: '5px 8px 5px 0' }}>{a.nama}</td>
+                  <td style={{ padding: '5px 8px 5px 0', fontFamily: 'var(--font-mono, monospace)' }}>
+                    {a.username}
+                  </td>
+                  <td style={{ padding: '5px 8px 5px 0', fontFamily: 'var(--font-mono, monospace)' }}>
+                    {a.kataSandi}
+                  </td>
+                  <td style={{ padding: '5px 0' }}>{a.akses === 'manager' ? 'Manajer' : 'Sales'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       {fetchError && (
         <div style={{ fontSize: 13, marginTop: 14, color: 'var(--color-accent-2-700)' }}>
           Tidak bisa membaca /api/health: {fetchError}
@@ -247,6 +316,15 @@ export default function SetupScreen() {
                 'Customer tersimpan',
                 s.database.customerCount != null ? String(s.database.customerCount) : '—',
               ],
+            ]}
+          />
+          <Row
+            title="Autentikasi"
+            tone={authTone}
+            note={authNote}
+            detail={[
+              ['Kunci sesi', s.auth.variable ?? (s.auth.secretDiturunkan ? 'diturunkan dari DATABASE_URL' : '—')],
+              ['Akun siap pakai', s.auth.count != null ? String(s.auth.count) : '—'],
             ]}
           />
           <Row

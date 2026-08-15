@@ -1,28 +1,37 @@
 /**
  * Penjaga endpoint yang mengubah data.
  *
- * Dua lapis, dan urutannya penting:
+ * Tiga lapis, dan urutannya penting:
  *
  * 1. **Asal permintaan** — permintaan lintas-asal ditolak, sehingga endpoint
  *    tulis tidak bisa dipanggil dari situs lain memakai sesi peramban pengguna.
- * 2. **Kunci API** — bila `CRM_API_KEY` terisi, permintaan dari *luar* aplikasi
- *    (skrip, curl, integrasi lain — semuanya tanpa header `Origin`) wajib
- *    membawa `x-api-key` yang cocok.
+ * 2. **Sesi** — permintaan dari halaman aplikasi wajib membawa cookie sesi yang
+ *    sah selama autentikasi aktif, dan sebagian endpoint mensyaratkan hak akses
+ *    manajer.
+ * 3. **Kunci API** — permintaan dari *luar* aplikasi (skrip, curl, integrasi
+ *    lain — semuanya tanpa header `Origin`) wajib membawa `x-api-key` yang
+ *    cocok bila `CRM_API_KEY` terisi.
  *
- * Permintaan yang datang dari halaman aplikasi sendiri sengaja dikecualikan
- * dari lapis kedua. Peramban tidak punya cara aman untuk memegang kunci itu —
- * apa pun yang dikirim ke peramban bisa dibaca siapa saja yang membuka
+ * Lapis kedua adalah yang baru, dan ia yang mengubah sifat berkas ini. Dulu
+ * catatan di sini berbunyi: "Kontrol akses per-pengguna adalah pekerjaan
+ * autentikasi, yang belum ada di Fase 1." Sekarang sudah ada, jadi endpoint
+ * tulis tidak lagi cuma dilindungi oleh asal permintaan — ia tahu siapa yang
+ * memanggilnya.
+ *
+ * Yang **tidak** berubah: kunci API tetap tidak diwajibkan untuk halaman
+ * aplikasi sendiri. Peramban tidak punya tempat aman untuk menyimpan kunci itu
+ * — apa pun yang dikirim ke peramban bisa dibaca siapa saja yang membuka
  * DevTools — jadi mewajibkannya di sana tidak menambah keamanan, hanya
- * mematikan setiap tombol simpan begitu `CRM_API_KEY` diisi. Itulah yang
- * sebelumnya terjadi: form "Tambah lead" membalas 401 tanpa jalan keluar.
+ * mematikan setiap tombol simpan begitu `CRM_API_KEY` diisi.
  *
- * Batasnya jujur disebut di sini: `Origin` bisa dipalsukan klien non-peramban,
- * jadi kunci API melindungi dari pemakaian tak sengaja dan pemindaian otomatis,
- * bukan dari penyerang yang sengaja menyusun permintaannya sendiri. Kontrol
- * akses per-pengguna adalah pekerjaan autentikasi, yang belum ada di Fase 1.
+ * Batas dua jalur itu jujur disebut: pemanggil tanpa `Origin` yang membawa
+ * kunci API yang benar dianggap tepercaya penuh — ia mewakili sistem, bukan
+ * seseorang. Siapa pun yang memegang `CRM_API_KEY` memegang akses setingkat
+ * manajer, dan kunci itu harus diperlakukan begitu.
  */
 
-import { appApiKey } from './env';
+import { appApiKey, authAktif } from './env';
+import { penggunaSaatIni } from './auth';
 
 export interface GuardResult {
   ok: boolean;
@@ -62,7 +71,8 @@ export function checkSameOrigin(req: Request): GuardResult {
 }
 
 /**
- * Kedua pemeriksaan sekaligus; mengembalikan kegagalan pertama.
+ * Kedua pemeriksaan asal + kunci, seperti sebelumnya. Dipertahankan untuk
+ * pemanggil yang benar-benar tidak butuh identitas.
  *
  * Permintaan dengan `Origin` yang cocok berarti datang dari halaman aplikasi
  * ini — lolos tanpa kunci. Yang tanpa `Origin` sama sekali (curl, cron, skrip)
@@ -73,4 +83,36 @@ export function guard(req: Request): GuardResult {
   if (!origin.ok) return origin;
   if (req.headers.get('origin')) return { ok: true };
   return checkApiKey(req);
+}
+
+/**
+ * Versi yang ikut memeriksa siapa pemanggilnya.
+ *
+ * Inilah yang seharusnya dipakai endpoint yang mengubah data. `guard()` yang
+ * sinkron di atas hanya tahu permintaan datang dari mana, bukan dari siapa.
+ *
+ * @param perlu `'manajer'` menolak sales; `'siapa saja'` cukup asal sudah masuk.
+ */
+export async function guardSesi(
+  req: Request,
+  perlu: 'siapa saja' | 'manajer' = 'siapa saja',
+): Promise<GuardResult> {
+  const origin = checkSameOrigin(req);
+  if (!origin.ok) return origin;
+
+  // Tanpa `Origin`: pemanggil dari luar aplikasi. Kunci API yang cocok adalah
+  // kredensialnya, dan ia berlaku setara manajer.
+  if (!req.headers.get('origin')) return checkApiKey(req);
+
+  // Mode prototipe — tidak ada akun untuk diperiksa.
+  if (!authAktif()) return { ok: true };
+
+  const pengguna = await penggunaSaatIni();
+  if (!pengguna) {
+    return { ok: false, status: 401, message: 'Sesi berakhir — masuk lagi untuk melanjutkan.' };
+  }
+  if (perlu === 'manajer' && pengguna.akses !== 'manager') {
+    return { ok: false, status: 403, message: 'Tindakan ini hanya untuk manajer.' };
+  }
+  return { ok: true };
 }

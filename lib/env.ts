@@ -26,6 +26,39 @@ export const databaseUrl = () =>
     'NEON_DATABASE_URL',
   );
 
+/**
+ * Kunci penanda tangan cookie sesi. Opsional — bila kosong, `lib/session.ts`
+ * menurunkannya dari `DATABASE_URL`; alasannya dijelaskan di sana.
+ */
+export const authSecret = () => pick('AUTH_SECRET', 'SESSION_SECRET', 'NEXTAUTH_SECRET');
+
+/**
+ * Kata sandi awal untuk akun yang dibuat oleh seed.
+ *
+ * Bisa diganti lewat variabel lingkungan justru karena bawaannya tertulis di
+ * repositori ini: siapa pun yang membaca kodenya tahu `chl2026`. Mengisi
+ * `AUTH_DEFAULT_PASSWORD` sebelum menekan "Siapkan database" membuat kata sandi
+ * awal itu hanya diketahui yang mengisinya.
+ */
+export const DEFAULT_PASSWORD = 'chl2026';
+export const authDefaultPassword = () => pick('AUTH_DEFAULT_PASSWORD').value ?? DEFAULT_PASSWORD;
+
+/**
+ * Apakah login ditegakkan.
+ *
+ * Terikat pada keberadaan database, bukan pada saklar tersendiri, dan itu
+ * disengaja. Akun beserta kata sandinya hidup di Postgres; tanpa Neon tidak ada
+ * satu pun kredensial yang bisa diperiksa, jadi mewajibkan login di sana berarti
+ * layar login yang tidak mungkin dilewati siapa pun. Aplikasi ini juga sudah
+ * berjanji tetap jalan dengan data contoh tanpa Neon — janji itu tidak dicabut
+ * oleh autentikasi.
+ *
+ * Yang perlu diingat: di produksi `DATABASE_URL` selalu terisi, dan pengunjung
+ * tidak bisa mengosongkannya. Jadi mode terbuka ini hanya berlaku untuk
+ * prototipe lokal, bukan celah yang bisa dipicu dari luar.
+ */
+export const authAktif = () => Boolean(databaseUrl().value);
+
 /** Token baca-tulis Vercel Blob. */
 export const blobToken = () => pick('BLOB_READ_WRITE_TOKEN');
 

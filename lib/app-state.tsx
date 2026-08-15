@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { usePathname } from 'next/navigation';
 import { INITIAL_COLUMNS, LEADS, LEAD_STAGES, type Lead, type PipeColumns, type Role } from './data';
+import { labelPeran, type Pengguna } from './pengguna';
 
 /** Lead dari database membawa `id`; data placeholder tidak. */
 export type LeadRow = Lead & { id?: number };
@@ -23,7 +24,13 @@ export type LeadRow = Lead & { id?: number };
  * between screens exactly as it did in the single-file prototype.
  */
 
-/** The design file's authoring props, kept as build-time defaults. */
+/**
+ * The design file's authoring props, kept as build-time defaults.
+ *
+ * `defaultRole` kini hanya berlaku saat tidak ada yang masuk — di mode
+ * prototipe tanpa database. Begitu autentikasi aktif, peran datang dari kolom
+ * `akses` milik pengguna, bukan dari sini.
+ */
 export const CONFIG = {
   defaultRole: 'sales' as Role,
   darkMode: false,
@@ -36,8 +43,16 @@ type LeadMode = 'drawer' | 'page';
 type AvailTab = 'grid' | 'table';
 
 interface AppState {
+  /** Pengguna yang sedang masuk; `null` di layar login. */
+  pengguna: Pengguna | null;
   role: Role;
+  /**
+   * Menukar tampilan Sales ↔ Supervisor. Hanya tersedia di mode prototipe —
+   * lihat `bisaTukarPeran`. Dengan autentikasi aktif, peran seseorang bukan
+   * saklar tampilan.
+   */
   toggleRole: () => void;
+  bisaTukarPeran: boolean;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
   toast: string;
@@ -69,8 +84,18 @@ interface AppState {
 
 const Ctx = createContext<AppState | null>(null);
 
-export function AppStateProvider({ children }: { children: ReactNode }) {
+export function AppStateProvider({
+  pengguna = null,
+  children,
+}: {
+  pengguna?: Pengguna | null;
+  children: ReactNode;
+}) {
   const pathname = usePathname();
+  // Mode prototipe (tanpa database) tetap boleh menukar tampilan, karena di
+  // sana peran memang cuma pilihan tampilan. Begitu ada yang benar-benar
+  // masuk, peran ditentukan hak aksesnya dan saklarnya hilang.
+  const bisaTukarPeran = pengguna == null || pengguna.tamu;
   const [role, setRole] = useState<Role>(CONFIG.defaultRole);
   const [theme, setTheme] = useState<'light' | 'dark'>(CONFIG.darkMode ? 'dark' : 'light');
   const [toast, setToast] = useState('');
@@ -134,9 +159,21 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /**
+   * Peran mengikuti hak akses pengguna. Diselaraskan lewat efek dan bukan
+   * `useState(...)` awal saja: `pengguna` bisa berganti tanpa provider ini
+   * dilepas — misalnya sesudah login, saat layout dirender ulang.
+   */
   useEffect(() => {
+    if (pengguna && !pengguna.tamu) setRole(pengguna.akses === 'manager' ? 'supervisor' : 'sales');
+  }, [pengguna]);
+
+  useEffect(() => {
+    // Layar login belum berhak melihat lead apa pun; permintaannya hanya akan
+    // dijawab 401 oleh middleware.
+    if (pengguna == null) return;
     void reloadLeads();
-  }, [reloadLeads]);
+  }, [reloadLeads, pengguna]);
 
   /**
    * Papan Pipeline dibangun ulang dari lead setiap kali daftarnya berubah.
@@ -184,8 +221,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AppState>(
     () => ({
+      pengguna,
       role,
-      toggleRole: () => setRole((r) => (r === 'supervisor' ? 'sales' : 'supervisor')),
+      toggleRole: () => {
+        if (!bisaTukarPeran) return;
+        setRole((r) => (r === 'supervisor' ? 'sales' : 'supervisor'));
+      },
+      bisaTukarPeran,
       theme,
       toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
       toast,
@@ -212,7 +254,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       reloadLeads,
       showPhaseBadges: CONFIG.showPhaseBadges,
     }),
-    [role, theme, toast, flash, dash, pipeView, leadMode, setLeadMode, availTab, drawer, kav, dialog, columns, moveCard, leads, leadsSource, leadsReason, reloadLeads],
+    [pengguna, bisaTukarPeran, role, theme, toast, flash, dash, pipeView, leadMode, setLeadMode, availTab, drawer, kav, dialog, columns, moveCard, leads, leadsSource, leadsReason, reloadLeads],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -224,10 +266,30 @@ export function useApp(): AppState {
   return ctx;
 }
 
-/** The signed-in user, derived from the active role. */
+/**
+ * Pengguna yang digambar di Topbar.
+ *
+ * Dulu ini menurunkan nama dan jabatan dari saklar peran — dua orang khayalan
+ * yang bertukar tempat saat tombolnya ditekan. Sekarang datanya datang dari
+ * baris `users` yang sungguhan. Bentuk kembaliannya dipertahankan supaya
+ * komponen yang sudah memakainya tidak perlu ikut berubah.
+ *
+ * Di mode prototipe (tanpa database) peran masih bisa ditukar, dan nama yang
+ * ditampilkan mengikuti saklar itu — jujur menyebut dirinya contoh.
+ */
 export function useUser() {
-  const { role } = useApp();
+  const { pengguna, role } = useApp();
+
+  if (pengguna && !pengguna.tamu) {
+    return {
+      name: pengguna.nama,
+      role: labelPeran(pengguna),
+      initial: pengguna.inisial,
+      first: pengguna.nama.split(/\s+/)[0],
+    };
+  }
+
   return role === 'supervisor'
-    ? { name: 'Supervisor', role: 'Sales Supervisor · Tim 1', initial: 'SV', first: 'Supervisor' }
-    : { name: 'Sales A', role: 'Sales Executive · Cluster A', initial: 'SA', first: 'Sales A' };
+    ? { name: 'Supervisor', role: 'Sales Supervisor · Tim 1 (contoh)', initial: 'SV', first: 'Supervisor' }
+    : { name: 'Sales A', role: 'Sales Executive · Cluster A (contoh)', initial: 'SA', first: 'Sales A' };
 }

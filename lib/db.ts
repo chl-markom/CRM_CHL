@@ -12,7 +12,7 @@
  */
 
 import { neon } from '@neondatabase/serverless';
-import { databaseUrl } from './env';
+import { authDefaultPassword, databaseUrl } from './env';
 import { CLUSTERS, CUSTOMERS, KAV_STATUS, LEADS, SALES_NAMES, UNIT_TYPES, type Lead } from './data';
 import type { Customer, DokumenMap } from './customer';
 import type { Cluster, TipeUnit, Unit } from './inventory';
@@ -198,6 +198,23 @@ const SCHEMA: string[] = [
      aktif      BOOLEAN NOT NULL DEFAULT TRUE,
      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  // — kredensial —
+  // Ditambahkan lewat ALTER dan bukan dituliskan ke dalam CREATE di atas:
+  // deployment yang sudah berjalan punya tabel `users` berisi data sungguhan,
+  // dan `CREATE TABLE IF NOT EXISTS` tidak akan menyentuhnya sama sekali —
+  // kolom barunya tidak akan pernah muncul.
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`,
+  // Hak akses dipisahkan dari `peran`. Keduanya terdengar mirip tapi menjawab
+  // pertanyaan yang berbeda: `peran` adalah jabatan yang tercetak di layar User
+  // Management ("Sales Executive", "Admin"), sedangkan `akses` adalah apa yang
+  // boleh dibuka. Menyatukannya berarti tiap kali seseorang perlu melihat
+  // laporan, jabatannya ikut berubah — dan jabatan itu dibaca manusia lain.
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS akses TEXT NOT NULL DEFAULT 'sales'`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS terakhir_masuk TIMESTAMPTZ`,
+  // Parsial: pengguna lama yang belum diberi username tetap boleh ada (NULL
+  // tidak bertabrakan), tapi dua username yang sama tidak pernah bisa lolos.
+  `CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (LOWER(username)) WHERE username IS NOT NULL`,
   // Pengaturan sebagai pasangan kunci–nilai, bukan satu baris berkolom banyak:
   // menambah pengaturan baru tidak boleh butuh migrasi skema.
   `CREATE TABLE IF NOT EXISTS settings (
@@ -344,13 +361,16 @@ export async function seed(): Promise<{
   customers: { inserted: number; skipped: boolean };
   inventaris: { inserted: number; skipped: boolean };
   operasional: { inserted: number; skipped: boolean };
+  akun: { akun: AkunDisiapkan[]; dilewati: number };
 }> {
-  return {
-    leads: await seedLeads(),
-    customers: await seedCustomers(),
-    inventaris: await seedInventaris(),
-    operasional: await seedOperasional(),
-  };
+  const leads = await seedLeads();
+  const customers = await seedCustomers();
+  const inventaris = await seedInventaris();
+  const operasional = await seedOperasional();
+  // Selalu terakhir: baris penggunanya harus sudah ada sebelum ada yang bisa
+  // diberi username.
+  const akun = await seedAkun(authDefaultPassword());
+  return { leads, customers, inventaris, operasional, akun };
 }
 
 /**
@@ -1012,6 +1032,180 @@ export async function saveAsset(a: {
            updated_at = NOW()`,
     [a.slot, a.url, a.pathname ?? '', a.contentType ?? '', a.size ?? 0],
   );
+}
+
+/* — akun & kredensial — */
+
+export interface AkunRow {
+  id: number;
+  nama: string;
+  username: string | null;
+  akses: string;
+  peran: string;
+  tim: string;
+  aktif: boolean;
+  password_hash: string | null;
+}
+
+const KOLOM_AKUN = 'id, nama, username, akses, peran, tim, aktif, password_hash';
+
+/**
+ * Mencari akun untuk login. Pencocokan username tidak peka huruf besar-kecil —
+ * seorang sales yang mengetik `Reno` di ponselnya, dengan huruf besar otomatis
+ * dari papan ketik, sedang memaksudkan akun yang sama dengan `reno`.
+ *
+ * Akun nonaktif tetap dikembalikan, bukan disaring di sini: pemanggil yang
+ * memutuskan pesannya, dan membedakan "tidak ada" dari "dinonaktifkan" adalah
+ * keputusan yang perlu diambil sadar-sadar.
+ */
+export async function cariAkun(username: string): Promise<AkunRow | null> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT ${KOLOM_AKUN} FROM users WHERE LOWER(username) = LOWER($1) LIMIT 1`,
+    [username],
+  )) as AkunRow[];
+  return rows[0] ?? null;
+}
+
+/** Akun berdasarkan id — dipakai untuk menyegarkan hak akses dari sesi. */
+export async function akunById(id: number): Promise<AkunRow | null> {
+  const sql = sqlClient();
+  const rows = (await sql.query(`SELECT ${KOLOM_AKUN} FROM users WHERE id = $1 LIMIT 1`, [id])) as AkunRow[];
+  return rows[0] ?? null;
+}
+
+export async function catatMasuk(id: number): Promise<void> {
+  const sql = sqlClient();
+  await sql.query('UPDATE users SET terakhir_masuk = NOW() WHERE id = $1', [id]);
+}
+
+export async function gantiKataSandi(id: number, hash: string): Promise<void> {
+  const sql = sqlClient();
+  await sql.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, id]);
+}
+
+/** Berapa akun yang benar-benar bisa dipakai login. */
+export async function jumlahAkunSiap(): Promise<number> {
+  const sql = sqlClient();
+  const [{ count }] = (await sql.query(
+    'SELECT COUNT(*)::int AS count FROM users WHERE username IS NOT NULL AND password_hash IS NOT NULL',
+  )) as { count: number }[];
+  return count;
+}
+
+/**
+ * Username dari nama: huruf kecil, spasi jadi titik, sisanya dibuang.
+ * "Sales A" → `sales.a`, "Admin Penjualan" → `admin.penjualan`.
+ */
+export function usernameDariNama(nama: string): string {
+  return (
+    nama
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '.')
+      .replace(/^\.+|\.+$/g, '') || 'pengguna'
+  );
+}
+
+/**
+ * Hak akses yang pantas untuk sebuah jabatan.
+ *
+ * Hanya dipakai saat *membuat* kredensial pertama kali. Setelah kolom `akses`
+ * terisi, ia berdiri sendiri — mengubah jabatan seseorang di layar User
+ * Management tidak diam-diam menaikkan atau menurunkan hak aksesnya.
+ */
+export function aksesUntukPeran(peran: string): 'manager' | 'sales' {
+  return /supervisor|manaj|admin|direk|owner|manager/i.test(peran) ? 'manager' : 'sales';
+}
+
+export interface AkunDisiapkan {
+  nama: string;
+  username: string;
+  akses: string;
+  /** Terisi hanya untuk kata sandi yang baru saja dibuat. */
+  kataSandi?: string;
+}
+
+/**
+ * Memberi username dan kata sandi awal kepada pengguna yang belum punya.
+ *
+ * Dijalankan terpisah dari `seedOperasional` dan tanpa memeriksa apakah tabel
+ * `users` kosong — justru deployment yang *sudah* punya daftar pengguna yang
+ * paling membutuhkannya: baris-baris itu dibuat sebelum aplikasi mengenal kata
+ * sandi, jadi tak satu pun bisa dipakai login sampai diisi di sini.
+ *
+ * Baris yang sudah punya `password_hash` tidak pernah disentuh. Menekan tombol
+ * "Siapkan database" dua kali tidak boleh mengembalikan kata sandi siapa pun ke
+ * bawaan — itu akan mengunci orang di luar akunnya sendiri, dengan kata sandi
+ * bawaan yang justru diketahui banyak orang.
+ */
+export async function seedAkun(kataSandiBawaan: string): Promise<{
+  akun: AkunDisiapkan[];
+  dilewati: number;
+}> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT id, nama, email, peran, username, password_hash FROM users ORDER BY id`,
+  )) as {
+    id: number;
+    nama: string;
+    email: string;
+    peran: string;
+    username: string | null;
+    password_hash: string | null;
+  }[];
+
+  const { hashKataSandi } = await import('./password');
+  const hasil: AkunDisiapkan[] = [];
+  let dilewati = 0;
+  // Username yang sudah terpakai dikumpulkan lebih dulu supaya dua "Sales A"
+  // tidak sama-sama menghasilkan `sales.a` dan yang kedua gagal disimpan.
+  const terpakai = new Set(rows.map((r) => r.username?.toLowerCase()).filter(Boolean) as string[]);
+
+  for (const r of rows) {
+    if (r.username && r.password_hash) {
+      dilewati++;
+      continue;
+    }
+
+    let username = r.username?.toLowerCase() ?? usernameDariNama(r.nama);
+    if (!r.username) {
+      let n = 2;
+      const dasar = username;
+      while (terpakai.has(username)) username = `${dasar}${n++}`;
+      terpakai.add(username);
+    }
+
+    // Kata sandi hanya dibuat bila memang belum ada. Pengguna yang username-nya
+    // kosong tapi kata sandinya sudah terisi cukup diberi username.
+    const perluSandi = !r.password_hash;
+    const hash = perluSandi ? await hashKataSandi(kataSandiBawaan) : null;
+
+    // Hak akses ditebak dari jabatan **hanya** saat kredensial pertama dibuat.
+    // Setelah itu kolomnya milik siapa pun yang mengelola pengguna: menjalankan
+    // seed lagi tidak boleh menurunkan seorang manajer kembali ke `sales` cuma
+    // karena jabatan yang tertulis di barisnya sempat diubah.
+    const akses = perluSandi ? aksesUntukPeran(r.peran) : null;
+
+    await sql.query(
+      `UPDATE users
+          SET username = $1,
+              akses = COALESCE($2, akses),
+              password_hash = COALESCE($3, password_hash)
+        WHERE id = $4`,
+      [username, akses, hash, r.id],
+    );
+
+    hasil.push({
+      nama: r.nama,
+      username,
+      akses: akses ?? 'sales',
+      ...(perluSandi ? { kataSandi: kataSandiBawaan } : {}),
+    });
+  }
+
+  return { akun: hasil, dilewati };
 }
 
 /* — diagnostik — */

@@ -9,7 +9,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { guard } from '@/lib/api-guard';
+import { guardSesi } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
 import { updateCustomer, type CustomerPatch } from '@/lib/db';
 import {
@@ -41,7 +41,7 @@ function bersihkanDokumen(v: unknown): DokumenMap | undefined {
 }
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const allowed = guard(req);
+  const allowed = await guardSesi(req);
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }

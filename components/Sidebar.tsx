@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { NAV } from '@/lib/nav';
+import { navUntuk } from '@/lib/nav';
 import { useApp } from '@/lib/app-state';
 import Icon from './Icon';
 
@@ -25,7 +25,12 @@ const ROW: React.CSSProperties = {
 
 export default function Sidebar() {
   const pathname = usePathname();
-  const { showPhaseBadges } = useApp();
+  const { showPhaseBadges, pengguna } = useApp();
+  // Menu yang tidak boleh dibuka tidak digambar sama sekali. Menggambarnya
+  // dalam keadaan mati hanya memberi tahu seorang sales apa saja yang ada di
+  // aplikasi ini tanpa memberinya jalan ke sana — dan `middleware.ts` toh
+  // menolak rutenya, jadi yang tersisa cuma kekecewaan.
+  const nav = navUntuk(pengguna?.akses ?? 'manager');
   const [open, setOpen] = useState<Record<string, boolean>>({
     leads: true,
     sales: false,
@@ -64,7 +69,7 @@ export default function Sidebar() {
       </div>
 
       <nav style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {NAV.map((item) => {
+        {nav.map((item) => {
           const subHrefs = (item.sub ?? []).map((s) => s.href);
           const activeSelf = pathname === item.href;
           const activeSub = subHrefs.includes(pathname);

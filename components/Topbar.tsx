@@ -2,14 +2,14 @@
 
 import { usePathname } from 'next/navigation';
 import { titleFor } from '@/lib/nav';
-import { useApp, useUser } from '@/lib/app-state';
+import { useApp } from '@/lib/app-state';
 import Icon from './Icon';
 import Notifications from './Notifications';
+import MenuAkun from './MenuAkun';
 
 export default function Topbar() {
   const pathname = usePathname();
-  const { theme, toggleTheme, toggleRole } = useApp();
-  const user = useUser();
+  const { theme, toggleTheme } = useApp();
   const [crumb, title] = titleFor(pathname);
 
   return (
@@ -71,49 +71,8 @@ export default function Topbar() {
 
       <Notifications />
 
-      <button
-        type="button"
-        onClick={toggleRole}
-        className="hov-7"
-        title="Tukar peran Sales ↔ Supervisor"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 9,
-          cursor: 'pointer',
-          font: 'inherit',
-          padding: '4px 4px 4px 12px',
-          border: '1px solid var(--color-divider)',
-          borderRadius: 2,
-          background: 'transparent',
-          color: 'inherit',
-        }}
-      >
-        <span style={{ textAlign: 'right', lineHeight: 1.25 }}>
-          <span style={{ display: 'block', fontSize: 12.5, fontFamily: 'var(--font-heading)', fontWeight: 600 }}>
-            {user.name}
-          </span>
-          <span style={{ display: 'block', fontSize: 10.5, color: 'color-mix(in srgb, var(--color-text) 55%, transparent)' }}>
-            {user.role}
-          </span>
-        </span>
-        <span
-          style={{
-            width: 30,
-            height: 30,
-            display: 'grid',
-            placeItems: 'center',
-            borderRadius: '50%',
-            fontSize: 12,
-            fontFamily: 'var(--font-heading)',
-            fontWeight: 600,
-            background: 'var(--color-accent)',
-            color: 'var(--color-bg)',
-          }}
-        >
-          {user.initial}
-        </span>
-      </button>
+      <MenuAkun />
+
     </header>
   );
 }

@@ -8,7 +8,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { guard } from '@/lib/api-guard';
+import { guardSesi } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
 import { sqlClient, withSchema } from '@/lib/db';
 
@@ -28,6 +28,18 @@ const TABEL: Record<string, { kolom: string[]; urut: string }> = {
 };
 
 const namaTabel = (req: Request) => new URL(req.url).searchParams.get('tabel') ?? '';
+
+/**
+ * Siapa yang boleh menulis ke tabel mana.
+ *
+ * `tasks` terbuka untuk semua yang sudah masuk — tugas dan janji temu adalah
+ * pekerjaan sehari-hari seorang sales. Empat sisanya mengatur aplikasinya
+ * sendiri: daftar pengguna, pengaturan, kampanye, dan aturan otomatis. Itu
+ * pekerjaan manajer, dan penolakannya harus terjadi di sini juga — menyembunyikan
+ * menunya dari sidebar tidak menghentikan siapa pun yang memanggil endpoint ini
+ * langsung.
+ */
+const perluManajer = (t: string): 'siapa saja' | 'manajer' => (t === 'tasks' ? 'siapa saja' : 'manajer');
 
 /** Tanggal kosong harus jadi NULL — string kosong ditolak kolom DATE. */
 function bersih(kolom: string, v: unknown): unknown {
@@ -61,10 +73,10 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const allowed = guard(req);
+  const t = namaTabel(req);
+  const allowed = await guardSesi(req, perluManajer(t));
   if (!allowed.ok) return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
 
-  const t = namaTabel(req);
   const def = TABEL[t];
   if (!def) return NextResponse.json({ ok: false, error: 'Tabel tidak dikenal.' }, { status: 400 });
   if (!hasDatabase()) return NextResponse.json({ ok: false, error: 'DATABASE_URL belum diisi.' }, { status: 503 });
@@ -105,10 +117,10 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const allowed = guard(req);
+  const t = namaTabel(req);
+  const allowed = await guardSesi(req, perluManajer(t));
   if (!allowed.ok) return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
 
-  const t = namaTabel(req);
   const def = TABEL[t];
   if (!def) return NextResponse.json({ ok: false, error: 'Tabel tidak dikenal.' }, { status: 400 });
   if (!hasDatabase()) return NextResponse.json({ ok: false, error: 'DATABASE_URL belum diisi.' }, { status: 503 });

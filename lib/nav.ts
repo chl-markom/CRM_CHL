@@ -16,6 +16,12 @@ export interface NavItem {
   icon: string;
   href?: string;
   phase?: 'F2' | 'F3';
+  /**
+   * Bila `'manager'`, menu ini hilang dari sidebar seorang sales *dan*
+   * rutenya ditolak `middleware.ts`. Menyembunyikan tanpa menolak hanya
+   * memindahkan menu dari mata ke bilah alamat.
+   */
+  akses?: 'manager';
   sub?: NavSub[];
 }
 
@@ -83,6 +89,7 @@ export const NAV: NavItem[] = [
     label: 'Marketing',
     icon: 'ph-megaphone',
     phase: 'F3',
+    akses: 'manager',
     sub: [
       { label: 'Campaign', href: '/marketing/campaign' },
       { label: 'Lead Source', href: '/marketing/lead-source' },
@@ -95,6 +102,7 @@ export const NAV: NavItem[] = [
     label: 'Analytics',
     icon: 'ph-chart-line-up',
     phase: 'F2',
+    akses: 'manager',
     sub: [
       { label: 'Funnel', href: '/analytics/funnel' },
       { label: 'Sales Report', href: '/analytics/sales-report' },
@@ -102,10 +110,10 @@ export const NAV: NavItem[] = [
       { label: 'Forecast', href: '/analytics/forecast' },
     ],
   },
-  { id: 'automation', label: 'Automation', icon: 'ph-lightning', href: '/automation', phase: 'F3' },
+  { id: 'automation', label: 'Automation', icon: 'ph-lightning', href: '/automation', phase: 'F3', akses: 'manager' },
   { id: 'notifications', label: 'Notifications', icon: 'ph-bell', href: '/notifications' },
-  { id: 'users', label: 'User Management', icon: 'ph-user-gear', href: '/users' },
-  { id: 'settings', label: 'Settings', icon: 'ph-gear', href: '/settings' },
+  { id: 'users', label: 'User Management', icon: 'ph-user-gear', href: '/users', akses: 'manager' },
+  { id: 'settings', label: 'Settings', icon: 'ph-gear', href: '/settings', akses: 'manager' },
 ];
 
 /** Topbar breadcrumb + title, per route. */
@@ -161,4 +169,31 @@ export function titleFor(pathname: string): [string, string] {
   if (TITLES[pathname]) return TITLES[pathname];
   if (pathname.startsWith('/leads/detail')) return LEAD_DETAIL_TITLE;
   return SOON_TITLE;
+}
+
+/* — hak akses per rute — */
+
+/**
+ * Awalan rute yang hanya boleh dibuka manajer, dikumpulkan dari `NAV` supaya
+ * daftar menu tetap jadi satu-satunya tempat aturannya ditulis. Menandai sebuah
+ * menu `akses: 'manager'` sudah cukup — sidebar, middleware, dan halamannya
+ * membaca daftar yang sama ini.
+ */
+export const RUTE_MANAJER: string[] = [
+  ...NAV.flatMap((item) =>
+    item.akses !== 'manager' ? [] : item.sub ? item.sub.map((s) => s.href) : item.href ? [item.href] : [],
+  ),
+  // Di luar dua belas menu: layar operasional yang memperlihatkan variabel
+  // lingkungan dan tombol penyiapan database.
+  '/setup',
+];
+
+/** Apakah `pathname` termasuk rute yang dibatasi. Cocok persis atau sebagai awalan segmen. */
+export function rutePerluManajer(pathname: string): boolean {
+  return RUTE_MANAJER.some((r) => pathname === r || pathname.startsWith(`${r}/`));
+}
+
+/** Menu yang pantas ditampilkan untuk sebuah hak akses. */
+export function navUntuk(akses: 'manager' | 'sales'): NavItem[] {
+  return akses === 'manager' ? NAV : NAV.filter((item) => item.akses !== 'manager');
 }

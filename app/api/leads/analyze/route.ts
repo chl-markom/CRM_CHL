@@ -9,7 +9,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { checkSameOrigin } from '@/lib/api-guard';
+import { guardSesi } from '@/lib/api-guard';
 import { hasDatabase, hasOpenAI, OPENAI_KEY_NAMES } from '@/lib/env';
 import { listLeads } from '@/lib/db';
 import { LEADS, type Lead } from '@/lib/data';
@@ -37,7 +37,7 @@ export async function POST(req: Request) {
   // Hanya pemeriksaan asal-permintaan, sama seperti unggah gambar: tombolnya
   // ditekan dari peramban, yang tidak bisa membawa kunci rahasia. Yang menahan
   // penyalahgunaan di sini adalah batas `max_tokens` dan ukuran tabel di bawah.
-  const allowed = checkSameOrigin(req);
+  const allowed = await guardSesi(req);
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }

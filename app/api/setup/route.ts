@@ -7,13 +7,13 @@
  */
 
 import { NextResponse } from 'next/server';
-import { guard } from '@/lib/api-guard';
+import { guardSesi } from '@/lib/api-guard';
 import { DatabaseNotConfiguredError, migrate, seed, pingDatabase } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
-  const allowed = guard(req);
+  const allowed = await guardSesi(req, 'manajer');
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }

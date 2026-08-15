@@ -11,7 +11,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { checkSameOrigin } from '@/lib/api-guard';
+import { guardSesi } from '@/lib/api-guard';
 import { hasBlob, hasDatabase } from '@/lib/env';
 import { ALLOWED_TYPES, MAX_UPLOAD_BYTES, putImage } from '@/lib/blob';
 import { saveAsset, withSchema } from '@/lib/db';
@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   // dipanggil `ImageSlot` dari peramban, yang tidak bisa membawa `CRM_API_KEY`
   // tanpa membocorkannya ke setiap pengunjung. Penyalahgunaan ditahan oleh
   // batas tipe berkas, batas ukuran, dan pola nama slot di bawah.
-  const allowed = checkSameOrigin(req);
+  const allowed = await guardSesi(req);
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }

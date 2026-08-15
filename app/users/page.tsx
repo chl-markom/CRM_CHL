@@ -11,9 +11,20 @@ const PERAN = ['Sales Executive', 'Sales Supervisor', 'Admin', 'Manajemen'];
 /**
  * User Management — daftar pengguna dan perannya.
  *
- * Peran di sini baru **catatan**, belum penegakan: aplikasi ini belum punya
- * autentikasi, jadi tidak ada yang bisa ditolak berdasarkan peran. Menampilkan
- * seolah-olah sudah menegakkan hak akses akan menyesatkan.
+ * Sejak autentikasi ada, layar ini punya dua kolom yang bunyinya mirip tapi
+ * artinya berbeda, dan bedanya penting:
+ *
+ * - **Peran** adalah jabatan yang tercetak — "Sales Executive", "Admin".
+ *   Dibaca manusia, tidak menentukan apa pun.
+ * - **Hak akses** (kolom `akses`) adalah yang ditegakkan server: manajer
+ *   membuka semua menu, sales tidak melihat Settings, User Management,
+ *   Analytics, Marketing, dan Automation.
+ *
+ * Keduanya ditetapkan sekali saat kredensial pertama dibuat (`seedAkun`),
+ * setelah itu berdiri sendiri. Mengubah hak akses seseorang, menambah
+ * pengguna beserta kata sandinya, dan mereset kata sandi orang lain belum
+ * bisa dilakukan dari layar ini — untuk sekarang lewat SQL di Neon. Yang
+ * sudah bisa: setiap orang mengganti kata sandinya sendiri di `/akun`.
  */
 export default function UsersScreen() {
   const { flash } = useApp();
@@ -50,9 +61,10 @@ export default function UsersScreen() {
   return (
     <div style={{ maxWidth: 900 }}>
       <Intro>
-        Pengguna aplikasi dan perannya. Perlu diketahui: peran di sini masih catatan, belum
-        penegakan — aplikasi ini belum punya autentikasi, jadi tidak ada yang benar-benar ditolak
-        berdasarkan perannya.
+        Pengguna aplikasi dan jabatannya. Yang menentukan apa yang boleh dibuka bukan jabatan di
+        kolom ini, melainkan hak akses (manajer atau sales) yang tersimpan terpisah dan ditegakkan
+        di server. Menambah pengguna di sini belum membuatkan kredensialnya — akun baru mendapat
+        username dan kata sandi lewat tombol “Siapkan database” di layar Status layanan.
       </Intro>
 
       <KpiRow

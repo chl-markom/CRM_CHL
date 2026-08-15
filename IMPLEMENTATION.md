@@ -47,6 +47,12 @@ tersendiri — persis seperti pada mockup.
 - `lib/db.ts` — klien Neon, skema, kueri, dan uji koneksi.
 - `lib/blob.ts` — unggahan ke Vercel Blob dan uji koneksi.
 - `lib/api-guard.ts` — penjaga endpoint yang mengubah data.
+- `lib/session.ts` — cookie sesi bertanda tangan HMAC; tanpa database, agar bisa dipakai middleware Edge.
+- `lib/password.ts` — hash scrypt dan pencocokannya; `lib/password-batas.ts` untuk syarat yang ikut ke peramban.
+- `lib/auth.ts` — siapa yang masuk, verifikasi ulang ke tabel `users`, login/logout.
+- `lib/pengguna.ts` — bentuk pengguna yang aman dibawa ke klien.
+- `middleware.ts` — penolakan rute paling depan, sebelum layar mana pun dirender.
+- `app/login/`, `app/akun/` — layar masuk dan ganti kata sandi sendiri.
 - `app/api/` — `health`, `setup`, `leads`, `upload`, `assets`.
 
 ## Layanan
@@ -72,6 +78,13 @@ atau sedang tidak menjawab.
 | `POST /api/leads/bulk` | Aksi massal: assign, ubah tahap, arsipkan. Satu pernyataan `UPDATE`. |
 | `POST /api/leads/import` | Impor CSV; nomor HP ganda dilewati, bukan menggagalkan berkas. |
 | `GET/POST /api/activities` | Riwayat aktivitas lead & customer. |
+| `GET/POST/PATCH /api/ops` | Lima tabel kecil. Menulis ke `tasks` cukup dengan sesi apa pun; `users`, `settings`, `campaigns`, dan `automations` hanya untuk manajer. |
+
+Sejak autentikasi ada, endpoint yang mengubah data memakai `guardSesi()` dan
+bukan lagi `guard()` yang sinkron: yang pertama tahu *siapa* pemanggilnya, yang
+kedua hanya tahu permintaannya datang dari mana. `GET` tidak memasang penjaga
+sendiri — middleware sudah menolak `/api/*` tanpa sesi sebelum route-nya
+dijalankan, kecuali `/api/health` yang memang dipakai pemantauan dari luar.
 
 ## Tombol yang bekerja
 
@@ -139,11 +152,15 @@ berbentuk sama — daftar baris sederhana tanpa relasi rumit — dan lima berkas
 route yang isinya identik hanya menggandakan tempat yang harus diperbaiki saat
 validasinya berubah. Kolom yang boleh ditulis dibatasi daftar putih per tabel.
 
-**Dua hal yang tercatat tapi belum berjalan sendiri**, dan disebutkan
-terang-terangan di layarnya masing-masing: aturan **Automation** tersimpan dan
-bisa dinyalakan tetapi belum ada penjadwal yang menjalankannya, dan **peran
-pengguna** masih catatan karena aplikasi ini belum punya autentikasi. Menampilkan
-keduanya seolah-olah sudah aktif akan menyesatkan.
+**Satu hal yang tercatat tapi belum berjalan sendiri**, dan disebutkan
+terang-terangan di layarnya: aturan **Automation** tersimpan dan bisa dinyalakan
+tetapi belum ada penjadwal yang menjalankannya. Menampilkannya seolah-olah sudah
+aktif akan menyesatkan.
+
+**Peran pengguna** dulu ada di daftar yang sama; sekarang tidak lagi. Kolom
+`akses` di tabel `users` benar-benar ditegakkan — lihat bagian Autentikasi di
+bawah. Yang tersisa sebagai catatan hanyalah kolom `peran` (jabatan yang
+tercetak), dan itu memang bukan hak akses.
 
 ## Analisis lead dengan AI
 
@@ -183,13 +200,81 @@ penyalahgunaan di sana ditahan batas tipe berkas, batas ukuran 8 MB, dan pola
 nama slot.
 
 Batasnya disebut apa adanya: `Origin` bisa dipalsukan klien non-peramban, jadi
-kunci API menahan pemakaian tak sengaja dan pemindaian otomatis, bukan
+pemeriksaan asal menahan pemakaian tak sengaja dan pemindaian otomatis, bukan
 penyerang yang menyusun permintaannya sendiri. Yang menjawab kebutuhan itu
-adalah autentikasi pengguna, yang belum ada.
+adalah autentikasi pengguna — dan itu sekarang ada.
 
-Aplikasi ini belum punya autentikasi pengguna sama sekali — itu memang keadaan
-Fase 1. Selama belum ada, siapa pun yang bisa membuka situsnya bisa memanggil
-endpoint unggah dari halamannya sendiri.
+## Autentikasi
+
+Aplikasi ini dulu tidak punya autentikasi sama sekali; siapa pun yang bisa
+membuka situsnya bisa memanggil endpoint mana pun dari halamannya sendiri.
+Sekarang ada login per pengguna dengan dua tingkat hak akses, **manajer** dan
+**sales**, dan penolakannya terjadi di server.
+
+### Empat lapis, masing-masing menjawab pertanyaan yang berbeda
+
+| Berkas | Pertanyaannya | Runtime |
+| --- | --- | --- |
+| `lib/session.ts` | Apakah cookie ini kami yang terbitkan, dan belum kedaluwarsa? | Node + Edge |
+| `lib/password.ts` | Apakah kata sandi ini cocok dengan hash yang tersimpan? | Node |
+| `middleware.ts` | Boleh diteruskan, atau dialihkan ke `/login`? | Edge |
+| `lib/auth.ts` | Apakah orangnya masih ada, masih aktif, dan masih berhak? | Node |
+
+Pembagian itu bukan gaya-gayaan. Middleware berjalan sebelum satu pun layar
+dirender, di runtime Edge yang tidak bisa memuat driver Postgres — jadi ia hanya
+memeriksa tanda tangan cookie, tanpa kueri. Konsekuensinya cookie milik akun
+yang baru saja dinonaktifkan akan lolos di sana; yang menghentikannya adalah
+`lib/auth.ts`, yang membaca ulang baris `users` di setiap layar dan endpoint.
+Cookie adalah klaim dari satu titik waktu, baris database adalah keadaan
+sekarang, dan yang kedua selalu menang.
+
+### Pilihan yang perlu dijelaskan
+
+- **HMAC lewat Web Crypto, bukan `node:crypto`.** Hanya `crypto.subtle` yang ada
+  di kedua runtime. Cookie yang ditandatangani server action (Node) karenanya
+  terverifikasi apa adanya di middleware (Edge).
+- **scrypt untuk kata sandi**, dengan parameter (`N`, `r`, `p`) ikut tertulis di
+  dalam tiap hash. Suatu saat `N` perlu dinaikkan; kalau parameternya hanya ada
+  di kode, menaikkannya membuat semua kata sandi lama gagal diverifikasi
+  sekaligus — tanpa jalan kembali, karena kata sandi aslinya memang tidak
+  tersimpan.
+- **Peran ikut dibawa di dalam cookie** supaya middleware bisa menyaring rute
+  tanpa kueri, tapi tidak pernah jadi kata terakhir; setiap layar membacanya
+  ulang dari database.
+- **`akses` terpisah dari `peran`.** Yang pertama ditegakkan, yang kedua jabatan
+  yang tercetak di User Management. Menyatukannya berarti tiap kali seseorang
+  perlu melihat laporan, jabatannya ikut berubah — dan jabatan itu dibaca
+  manusia lain.
+- **Menu yang tidak boleh dibuka tidak digambar sama sekali**, dan rutenya
+  ditolak. Menyembunyikan tanpa menolak hanya memindahkan menu dari mata ke
+  bilah alamat; `RUTE_MANAJER` di `lib/nav.ts` adalah satu-satunya daftar, dan
+  sidebar maupun middleware membacanya.
+- **Seluruh halaman dirender per-permintaan** (`dynamic = 'force-dynamic'` di
+  layout akar). Tanpa itu, halaman yang tidak menyentuh `cookies()` ikut
+  terprerender saat build — lengkap dengan menu manajer di dalamnya — lalu
+  disajikan apa adanya kepada seorang sales.
+- **Kunci API tetap jadi jalan masuk tanpa sesi.** Middleware menolak `/api/*`
+  tanpa cookie, jadi tanpa pengecualian ini menyalakan login akan mematikan
+  setiap skrip dan cron yang selama ini memakai `CRM_API_KEY`. Kuncinya berlaku
+  setara manajer, dan harus diperlakukan begitu.
+
+### Tanpa database, tidak ada yang ditegakkan
+
+Akun hidup di Postgres. Tanpa `DATABASE_URL` tidak ada kredensial untuk
+diperiksa, jadi aplikasi tetap terbuka memakai data contoh Fase 1 — janji
+"tidak ada layar yang gagal hanya karena Neon belum tersambung" tidak dicabut
+oleh autentikasi. Keadaan itu ditandai terus terang di topbar dan di `/setup`.
+
+Di produksi `DATABASE_URL` selalu terisi dan pengunjung tidak bisa
+mengosongkannya, jadi mode terbuka ini hanya berlaku untuk prototipe lokal —
+bukan celah yang bisa dipicu dari luar.
+
+### Yang belum dikerjakan
+
+Menambah pengguna beserta kredensialnya, mereset kata sandi orang lain, dan
+mengubah hak akses seseorang belum ada layarnya — untuk sekarang lewat SQL di
+Neon. Yang sudah bisa: `/setup` membuat akun awal untuk semua pengguna
+sekaligus, dan setiap orang mengganti kata sandinya sendiri di `/akun`.
 
 ## Database Customer
 

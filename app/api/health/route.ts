@@ -11,8 +11,9 @@
  */
 
 import { NextResponse } from 'next/server';
-import { envSummary, OPENAI_KEY_NAMES } from '@/lib/env';
-import { pingDatabase, type DbPing } from '@/lib/db';
+import { authAktif, authSecret, envSummary, OPENAI_KEY_NAMES } from '@/lib/env';
+import { adaKunci } from '@/lib/session';
+import { jumlahAkunSiap, pingDatabase, withSchema, type DbPing } from '@/lib/db';
 import { pingBlob, type BlobPing } from '@/lib/blob';
 
 export const dynamic = 'force-dynamic';
@@ -27,8 +28,44 @@ export async function GET() {
     env.blob.configured ? pingBlob() : Promise.resolve<BlobPing>(unconfigured),
   ]);
 
+  /**
+   * Berapa akun yang benar-benar bisa dipakai masuk.
+   *
+   * Angka ini yang membedakan "login aktif" dari "login aktif tapi tak seorang
+   * pun bisa masuk" — keadaan yang dari luar terlihat persis sama, dan yang
+   * kedua tidak akan pernah selesai dengan cara mencoba kata sandi lagi.
+   */
+  let akunSiap: number | undefined;
+  if (database.ok) {
+    try {
+      akunSiap = await withSchema(() => jumlahAkunSiap());
+    } catch {
+      /* tabel users belum ada — biarkan undefined, barisnya melapor apa adanya */
+    }
+  }
+
   const services = {
     database: { ...env.database, ...database, migrated: Boolean(database.ok && database.tables?.includes('leads')) },
+    auth: {
+      configured: authAktif(),
+      // Nama variabelnya saja, tidak pernah nilainya.
+      variable: authSecret().from,
+      secretDiturunkan: authAktif() && !authSecret().value,
+      count: akunSiap,
+      ok: authAktif() && adaKunci() && akunSiap != null && akunSiap > 0,
+      error: !authAktif()
+        ? 'DATABASE_URL belum diisi — aplikasi terbuka tanpa login.'
+        : !adaKunci()
+          ? 'Tidak ada kunci penanda tangan sesi.'
+          : akunSiap == null
+            // Bukan "belum ada akun" — belum diketahui. Dua keadaan yang
+            // berbeda jalan keluarnya, dan menyamakannya akan mengirim orang
+            // menekan "Siapkan database" untuk masalah yang ada di koneksi.
+            ? 'Jumlah akun belum bisa dibaca — database tidak menjawab.'
+            : akunSiap === 0
+              ? 'Belum ada akun yang punya username dan kata sandi.'
+              : undefined,
+    },
     blob: { ...env.blob, ...blob },
     apiKey: {
       ...env.apiKey,

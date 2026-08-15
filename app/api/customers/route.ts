@@ -7,7 +7,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { guard } from '@/lib/api-guard';
+import { guardSesi } from '@/lib/api-guard';
 import { hasDatabase } from '@/lib/env';
 import { insertCustomer, listCustomers, withSchema } from '@/lib/db';
 import { CUSTOMERS } from '@/lib/data';
@@ -85,7 +85,7 @@ const pilih = <T extends string>(v: unknown, daftar: readonly T[], fallback: T):
   daftar.includes(v as T) ? (v as T) : fallback;
 
 export async function POST(req: Request) {
-  const allowed = guard(req);
+  const allowed = await guardSesi(req);
   if (!allowed.ok) {
     return NextResponse.json({ ok: false, error: allowed.message }, { status: allowed.status });
   }
