@@ -16,7 +16,11 @@ npm run build && npm start
 
 ## Login & hak akses
 
-Aplikasi dilindungi login per pengguna. Dua tingkat hak akses:
+**Bawaannya login mati.** Menyambungkan Neon cukup untuk membuat aplikasi
+tersimpan datanya — form jalan, tombol simpan jalan, tidak ada yang terkunci.
+Login adalah langkah terpisah yang dinyalakan kalau memang sudah mau dipakai.
+
+Kalau dinyalakan, ada dua tingkat hak akses:
 
 - **Manajer** — semua menu terbuka.
 - **Sales** — Settings, User Management, Analytics, Marketing, Automation, dan
@@ -29,18 +33,25 @@ di tiap endpoint yang mengubah data. Menyembunyikan menu dari sidebar saja
 tidak menghentikan siapa pun yang mengetik alamatnya langsung, jadi tidak
 diandalkan sebagai pengaman.
 
-### Menyalakannya
+### Menyalakannya — urutannya tidak boleh dibalik
 
-1. Sambungkan Neon (`DATABASE_URL`) — akun disimpan di sana.
+1. Sambungkan Neon (`DATABASE_URL`), **biarkan `AUTH_AKTIF` kosong**.
 2. Isi `AUTH_SECRET` (`openssl rand -hex 32`). Boleh dilewati; bila kosong
    kuncinya diturunkan dari `DATABASE_URL`, tapi mengganti connection string
    nanti akan membatalkan sesi semua orang.
-3. Buka **`/setup`** → **Siapkan database**. Tombol itu membuat tabel, mengisi
-   data contoh, lalu memberi setiap pengguna username dan kata sandi awal.
-   **Daftar akun beserta kata sandinya hanya tampil sekali di layar itu** —
-   yang tersimpan di database cuma hash scrypt-nya. Catat sebelum menutup.
-4. Bagikan ke masing-masing orang, lalu minta mereka menggantinya lewat menu
+3. Buka **`/setup`** → **Siapkan database** (tabel + data contoh).
+4. Buka **`/setup`** → **Buat akun login**. Ini yang memberi setiap pengguna
+   username dan kata sandi awal. **Daftarnya hanya tampil sekali di layar
+   itu** — yang tersimpan di database cuma hash scrypt-nya. Catat dulu.
+5. Baru isi `AUTH_AKTIF=1` dan **deploy ulang**.
+6. Bagikan ke masing-masing orang, lalu minta mereka menggantinya lewat menu
    akun di pojok kanan atas → **Ganti kata sandi**.
+
+Menyalakan saklarnya sebelum langkah 4 akan mengunci semua orang di luar:
+layar login meminta kredensial yang belum pernah dibuat, dan `/setup` sendiri
+ada di balik login. Jalan keluarnya cuma mengosongkan `AUTH_AKTIF` lagi lalu
+deploy ulang — merepotkan, dan itulah kenapa pembuatan akun dipisahkan jadi
+tombolnya sendiri alih-alih ikut menumpang di "Siapkan database".
 
 Kata sandi awalnya `chl2026` kecuali `AUTH_DEFAULT_PASSWORD` diisi. Karena
 bawaan itu tertulis di sini, isilah variabelnya untuk deployment sungguhan.
@@ -54,11 +65,12 @@ Mengubahnya untuk sekarang lewat SQL di Neon:
 update users set akses = 'manager' where username = 'supervisor';
 ```
 
-### Tanpa database
+### Selama login masih mati
 
-Tanpa `DATABASE_URL` tidak ada akun untuk diperiksa, jadi aplikasi terbuka
-tanpa login memakai data contoh Fase 1 — mode prototipe, ditandai terus terang
-di topbar dan di `/setup`. **Jangan deploy ke publik dalam keadaan itu.**
+Semua layar terbuka dan semua tombol simpan bekerja — itu memang keadaan yang
+dituju supaya aplikasi bisa dipakai lebih dulu. Konsekuensinya jujur disebut:
+siapa pun yang tahu alamatnya bisa membuka dan mengubah data. Aman untuk
+dipakai internal sementara; nyalakan login sebelum alamatnya beredar luas.
 
 ## Layanan (Neon, Blob, kunci API)
 
@@ -68,7 +80,8 @@ layar itu menguji koneksi sungguhan, bukan sekadar mengecek variabel terisi.
 
 | Layanan | Variabel | Dipakai untuk |
 | --- | --- | --- |
-| Neon (Postgres) | `DATABASE_URL` | Tabel `leads`, `users`, `assets` — dan yang menyalakan login |
+| Neon (Postgres) | `DATABASE_URL` | Tabel `leads`, `users`, `assets` |
+| Autentikasi | `AUTH_AKTIF` | Saklar login. Kosong = mati (bawaan) |
 | Autentikasi | `AUTH_SECRET` | Tanda tangan cookie sesi (opsional, lihat di atas) |
 | Autentikasi | `AUTH_DEFAULT_PASSWORD` | Kata sandi awal akun yang dibuat seed |
 | Vercel Blob | `BLOB_READ_WRITE_TOKEN` | Gambar siteplan & foto cluster |

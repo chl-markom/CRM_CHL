@@ -209,7 +209,30 @@ adalah autentikasi pengguna — dan itu sekarang ada.
 Aplikasi ini dulu tidak punya autentikasi sama sekali; siapa pun yang bisa
 membuka situsnya bisa memanggil endpoint mana pun dari halamannya sendiri.
 Sekarang ada login per pengguna dengan dua tingkat hak akses, **manajer** dan
-**sales**, dan penolakannya terjadi di server.
+**sales**, dan penolakannya terjadi di server — **tapi bawaannya mati**, dan
+menyalakannya adalah keputusan tersendiri.
+
+### Kenapa saklarnya eksplisit
+
+Versi pertama mengikat autentikasi pada keberadaan `DATABASE_URL`. Alasannya
+terdengar rapi: akun hidup di Postgres, jadi tanpa Postgres tidak ada yang bisa
+diperiksa. Akibatnya fatal, dan baru kelihatan saat dijalankan berurutan —
+
+1. Sambungkan Neon supaya data bisa tersimpan.
+2. Login ikut menyala, karena `DATABASE_URL` sekarang terisi.
+3. Belum ada satu pun akun. Semua orang dilempar ke `/login`.
+4. Layar login menyuruh membuka `/setup` untuk membuat akun.
+5. `/setup` ada di daftar rute manajer — di balik login.
+
+Terkunci di luar, tanpa jalan masuk, akibat menyambungkan database. Menyambung
+database dan menyalakan autentikasi adalah dua keputusan yang berbeda, dan
+menggabungkannya membuat yang kedua terjadi tanpa diminta.
+
+Sekarang `AUTH_AKTIF` yang menentukan, dan pembuatan akun punya tombolnya
+sendiri di `/setup` — terpisah dari "Siapkan database". Urutannya jadi tidak
+bisa salah: buat akun selagi aplikasi masih terbuka, catat kata sandinya, baru
+nyalakan saklarnya. Saklar yang menyala tanpa database tetap diabaikan, karena
+login tanpa tempat menyimpan akun juga tidak akan pernah bisa dilewati.
 
 ### Empat lapis, masing-masing menjawab pertanyaan yang berbeda
 
@@ -219,6 +242,7 @@ Sekarang ada login per pengguna dengan dua tingkat hak akses, **manajer** dan
 | `lib/password.ts` | Apakah kata sandi ini cocok dengan hash yang tersimpan? | Node |
 | `middleware.ts` | Boleh diteruskan, atau dialihkan ke `/login`? | Edge |
 | `lib/auth.ts` | Apakah orangnya masih ada, masih aktif, dan masih berhak? | Node |
+| `lib/env.ts` | Apakah login ditegakkan sama sekali? (`AUTH_AKTIF`) | Node + Edge |
 
 Pembagian itu bukan gaya-gayaan. Middleware berjalan sebelum satu pun layar
 dirender, di runtime Edge yang tidak bisa memuat driver Postgres — jadi ia hanya
@@ -258,16 +282,17 @@ sekarang, dan yang kedua selalu menang.
   setiap skrip dan cron yang selama ini memakai `CRM_API_KEY`. Kuncinya berlaku
   setara manajer, dan harus diperlakukan begitu.
 
-### Tanpa database, tidak ada yang ditegakkan
+### Selama saklarnya mati
 
-Akun hidup di Postgres. Tanpa `DATABASE_URL` tidak ada kredensial untuk
-diperiksa, jadi aplikasi tetap terbuka memakai data contoh Fase 1 — janji
-"tidak ada layar yang gagal hanya karena Neon belum tersambung" tidak dicabut
-oleh autentikasi. Keadaan itu ditandai terus terang di topbar dan di `/setup`.
+Semua layar terbuka dan semua tombol simpan bekerja, persis seperti sebelum
+autentikasi ada. Itu keadaan yang dituju: aplikasi harus bisa dipakai lebih
+dulu, dan janji "tidak ada layar yang gagal hanya karena sebuah layanan belum
+tersambung" tidak dicabut oleh autentikasi. Keadaannya disebut apa adanya di
+topbar dan di `/setup`, lengkap dengan langkah menyalakannya.
 
-Di produksi `DATABASE_URL` selalu terisi dan pengunjung tidak bisa
-mengosongkannya, jadi mode terbuka ini hanya berlaku untuk prototipe lokal —
-bukan celah yang bisa dipicu dari luar.
+Konsekuensinya tidak disembunyikan: dalam keadaan itu siapa pun yang tahu
+alamatnya bisa membuka dan mengubah data. Yang menahan hanya pemeriksaan
+asal-permintaan, yang mencegah situs lain memanggilnya — bukan orangnya.
 
 ### Yang belum dikerjakan
 

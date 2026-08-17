@@ -13,9 +13,9 @@
  * dengan membaca tabel `users` di setiap layar dan endpoint. Cookie sah milik
  * akun yang baru saja dinonaktifkan akan lolos di sini dan berhenti di sana.
  *
- * Tanpa `DATABASE_URL` tidak ada yang ditegakkan sama sekali: tidak ada tabel
- * akun untuk diperiksa, dan aplikasi ini memang berjanji tetap bisa dibuka
- * dengan data contoh. Lihat `authAktif()` di `lib/env.ts`.
+ * Bawaannya tidak ada yang ditegakkan sama sekali. Login menyala hanya kalau
+ * `AUTH_AKTIF` diisi — lihat `authAktif()` di `lib/env.ts` untuk alasannya, dan
+ * untuk urutan pemasangan yang tidak bisa salah.
  */
 
 import { NextResponse, type NextRequest } from 'next/server';
@@ -61,8 +61,8 @@ function kunciApiCocok(req: NextRequest): boolean {
 export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
 
-  // Mode prototipe: tanpa database (atau tanpa kunci penanda tangan) tidak ada
-  // akun yang bisa diperiksa, jadi tidak ada yang bisa ditolak dengan jujur.
+  // Login mati (bawaan), atau tidak ada kunci penanda tangan: tidak ada akun
+  // yang bisa diperiksa, jadi tidak ada yang bisa ditolak dengan jujur.
   if (!authAktif() || !adaKunci()) return NextResponse.next();
 
   // Integrasi dari luar: kunci API yang cocok menggantikan sesi sepenuhnya,

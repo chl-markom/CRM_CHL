@@ -26,15 +26,18 @@ export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Masuk · Rumah CRM' };
 
 /** Keadaan pemasangan yang perlu diberitahukan sebelum ada yang mencoba masuk. */
-async function halangan(): Promise<{ judul: string; isi: string; tautan?: string } | null> {
+async function halangan(): Promise<{ judul: string; isi: string; tautan?: string; labelTautan?: string } | null> {
+  // Praktis tidak terjangkau: dengan login mati, `penggunaSaatIni()` selalu
+  // mengembalikan pengguna tamu dan halaman ini sudah dialihkan sebelum sampai
+  // sini. Tetap ditulis supaya layar ini tidak pernah kehabisan penjelasan.
   if (!authAktif()) {
     return {
-      judul: 'Database belum tersambung',
+      judul: 'Login sedang mati',
       isi:
-        'Akun dan kata sandi disimpan di Neon, jadi tanpa DATABASE_URL tidak ada yang bisa diperiksa. ' +
-        'Selama itu aplikasi terbuka tanpa login memakai data contoh — sambungkan Neon di Vercel → Storage, ' +
-        'lalu deploy ulang.',
-      tautan: '/setup',
+        'AUTH_AKTIF belum diisi, jadi aplikasi terbuka tanpa login. Tidak ada yang perlu dimasukkan di ' +
+        'halaman ini — buka saja alamat mana pun.',
+      tautan: '/dashboard',
+      labelTautan: 'Buka aplikasi',
     };
   }
   if (!adaKunci()) {
@@ -48,9 +51,10 @@ async function halangan(): Promise<{ judul: string; isi: string; tautan?: string
       return {
         judul: 'Belum ada akun yang bisa dipakai masuk',
         isi:
-          'Tabel pengguna belum berisi satu pun username dan kata sandi. Buka layar Status layanan dan tekan ' +
-          '“Siapkan database” — akun awal dibuat dari daftar pengguna di sana.',
-        tautan: '/setup',
+          'AUTH_AKTIF sudah menyala tapi tabel pengguna belum berisi satu pun username dan kata sandi — ' +
+          'tak seorang pun bisa masuk, termasuk yang memasang aplikasi ini. Jalan keluarnya: kosongkan dulu ' +
+          'AUTH_AKTIF dan deploy ulang, buka Status layanan, tekan “Buat akun login”, catat kata sandinya, ' +
+          'baru nyalakan lagi.',
       };
     }
   } catch {
@@ -137,8 +141,8 @@ export default async function LoginScreen({
             <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55, opacity: 0.85 }}>{halang.isi}</p>
             {halang.tautan && (
               <Link href={halang.tautan} className="btn btn-secondary" style={{ marginTop: 14 }}>
-                <Icon name="ph-wrench" style={{ fontSize: 16 }} />
-                Buka Status layanan
+                <Icon name="ph-arrow-right" style={{ fontSize: 16 }} />
+                {halang.labelTautan ?? 'Buka Status layanan'}
               </Link>
             )}
           </div>

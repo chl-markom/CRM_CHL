@@ -12,7 +12,7 @@
  */
 
 import { neon } from '@neondatabase/serverless';
-import { authDefaultPassword, databaseUrl } from './env';
+import { databaseUrl } from './env';
 import { CLUSTERS, CUSTOMERS, KAV_STATUS, LEADS, SALES_NAMES, UNIT_TYPES, type Lead } from './data';
 import type { Customer, DokumenMap } from './customer';
 import type { Cluster, TipeUnit, Unit } from './inventory';
@@ -361,16 +361,19 @@ export async function seed(): Promise<{
   customers: { inserted: number; skipped: boolean };
   inventaris: { inserted: number; skipped: boolean };
   operasional: { inserted: number; skipped: boolean };
-  akun: { akun: AkunDisiapkan[]; dilewati: number };
 }> {
-  const leads = await seedLeads();
-  const customers = await seedCustomers();
-  const inventaris = await seedInventaris();
-  const operasional = await seedOperasional();
-  // Selalu terakhir: baris penggunanya harus sudah ada sebelum ada yang bisa
-  // diberi username.
-  const akun = await seedAkun(authDefaultPassword());
-  return { leads, customers, inventaris, operasional, akun };
+  return {
+    leads: await seedLeads(),
+    customers: await seedCustomers(),
+    inventaris: await seedInventaris(),
+    // Sengaja TIDAK termasuk `seedAkun`. Membuat kredensial adalah langkah
+    // tersendiri dengan tombolnya sendiri di `/setup`, karena akibatnya
+    // berbeda jenis: mengisi tabel bisa dibatalkan dengan menghapus baris,
+    // sedangkan kata sandi yang dibuat di sini adalah satu-satunya jalan
+    // masuk begitu login dinyalakan. Menyelipkannya ke dalam tombol
+    // "Siapkan database" membuat orang menyalakan autentikasi tanpa sadar.
+    operasional: await seedOperasional(),
+  };
 }
 
 /**

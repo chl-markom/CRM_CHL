@@ -105,6 +105,7 @@ export default function SetupScreen() {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyAkun, setBusyAkun] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [akunBaru, setAkunBaru] = useState<{ nama: string; username: string; akses: string; kataSandi?: string }[]>([]);
 
@@ -134,17 +135,10 @@ export default function SetupScreen() {
     try {
       const r = await fetch('/api/setup', { method: 'POST' });
       type Seeded = { inserted: number; skipped: boolean };
-      type Akun = { nama: string; username: string; akses: string; kataSandi?: string };
       const d = (await r.json()) as {
         ok?: boolean;
         error?: string;
-        seeded?: {
-          leads: Seeded;
-          customers: Seeded;
-          inventaris: Seeded;
-          operasional: Seeded;
-          akun?: { akun: Akun[]; dilewati: number };
-        };
+        seeded?: { leads: Seeded; customers: Seeded; inventaris: Seeded; operasional: Seeded };
         leadCount?: number;
         customerCount?: number;
       };
@@ -163,14 +157,46 @@ export default function SetupScreen() {
           lapor(d.seeded?.operasional, 'pengguna', 0),
         ];
         setResult(`Tabel siap. ${bagian.join(' · ')}. Tidak ada data yang ditimpa.`);
-        // Kata sandi awal hanya bisa dibaca di sini, sekali, oleh yang menekan
-        // tombolnya — setelah ini yang tersimpan cuma hash-nya.
-        setAkunBaru(d.seeded?.akun?.akun.filter((a) => a.kataSandi) ?? []);
       }
     } catch (e) {
       setResult(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+      void check();
+    }
+  }, [check]);
+
+  /**
+   * Langkah tersendiri, dengan tombolnya sendiri.
+   *
+   * Menyiapkan database dan membuat akun login dulu satu tombol, dan itu
+   * keliru: yang pertama bisa diulang tanpa akibat, yang kedua menentukan
+   * siapa saja yang nanti bisa masuk. Menekan "Siapkan database" tidak boleh
+   * diam-diam ikut menyalakan hal itu.
+   */
+  const buatAkun = useCallback(async () => {
+    setBusyAkun(true);
+    setResult(null);
+    setAkunBaru([]);
+    try {
+      const r = await fetch('/api/setup?akun=1', { method: 'POST' });
+      type Akun = { nama: string; username: string; akses: string; kataSandi?: string };
+      const d = (await r.json()) as { ok?: boolean; error?: string; akun?: { akun: Akun[]; dilewati: number } };
+      if (!r.ok || !d.ok) {
+        setResult(d.error ?? `Gagal (${r.status})`);
+        return;
+      }
+      const dibuat = d.akun?.akun.filter((a) => a.kataSandi) ?? [];
+      setAkunBaru(dibuat);
+      setResult(
+        dibuat.length > 0
+          ? `${dibuat.length} akun dibuat, ${d.akun?.dilewati ?? 0} yang sudah punya kredensial dilewati.`
+          : `Tidak ada akun baru — ${d.akun?.dilewati ?? 0} pengguna sudah punya username dan kata sandi.`,
+      );
+    } catch (e) {
+      setResult(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAkun(false);
       void check();
     }
   }, [check]);
@@ -193,16 +219,20 @@ export default function SetupScreen() {
       ? 'Terhubung. Gambar yang dijatuhkan ke slot siteplan akan tersimpan permanen.'
       : (s.blob.error ?? 'Tidak bisa terhubung.');
 
+  // Login mati bukan kegagalan — itu bawaannya, dan aplikasi memang bisa
+  // dipakai penuh tanpanya. Nadanya "perhatian", bukan "belum jalan".
   const authTone: Tone = !s?.auth.configured ? 'warn' : s.auth.ok ? 'ok' : 'bad';
   const authNote = !s?.auth.configured
-    ? 'Tidak ada login: akun disimpan di Neon, jadi tanpa DATABASE_URL tidak ada kredensial yang bisa diperiksa. Aplikasi terbuka untuk siapa pun yang tahu alamatnya — cukup untuk prototipe lokal, tidak untuk dipakai sungguhan.'
+    ? `Login mati — siapa pun yang tahu alamatnya bisa membuka semua layar dan menyimpan data. Ini bawaannya, supaya menyambungkan database cukup untuk mulai memakai aplikasi. Untuk menyalakan: tekan “Buat akun login” di atas, catat kata sandinya, lalu isi AUTH_AKTIF=1 di variabel lingkungan dan deploy ulang. Urutan itu penting — menyalakan saklarnya sebelum ada akun akan mengunci semua orang di luar.${
+        s?.auth.count ? ` Sudah ada ${s.auth.count} akun siap pakai, tinggal saklarnya.` : ''
+      }`
     : s.auth.count === 0
-      ? 'Login aktif, tapi belum ada satu pun akun yang punya username dan kata sandi — tak seorang pun bisa masuk. Tekan “Siapkan database” untuk membuat akun awal dari daftar pengguna.'
+      ? 'Login menyala tapi belum ada satu pun akun — tak seorang pun bisa masuk, termasuk Anda. Tekan “Buat akun login”, atau matikan dulu AUTH_AKTIF.'
       : s.auth.count == null
-        ? (s.auth.error ?? 'Login aktif, tapi jumlah akunnya belum bisa dibaca — perbaiki dulu koneksi database di baris atas.')
+        ? (s.auth.error ?? 'Login menyala, tapi jumlah akunnya belum bisa dibaca — perbaiki dulu koneksi database di baris atas.')
         : s.auth.error
           ? s.auth.error
-          : 'Login aktif. Halaman dan endpoint yang mengubah data menolak permintaan tanpa sesi, dan menu manajemen ditolak untuk akun sales.';
+          : 'Login menyala. Halaman dan endpoint yang mengubah data menolak permintaan tanpa sesi, dan menu manajemen ditolak untuk akun sales.';
 
   const keyTone: Tone = s?.apiKey.configured ? 'ok' : 'warn';
   const keyNote = s?.apiKey.configured
@@ -231,6 +261,20 @@ export default function SetupScreen() {
         >
           <Icon name="ph-database" />
           {busy ? 'Menyiapkan…' : 'Siapkan database'}
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => void buatAkun()}
+          disabled={busyAkun || !s?.database.ok}
+          title={
+            s?.database.ok
+              ? 'Memberi username dan kata sandi awal kepada pengguna yang belum punya'
+              : 'Butuh koneksi database yang berhasil'
+          }
+        >
+          <Icon name="ph-key" />
+          {busyAkun ? 'Membuat…' : 'Buat akun login'}
         </button>
       </div>
 
@@ -262,8 +306,9 @@ export default function SetupScreen() {
           </div>
           <p style={{ margin: '4px 0 10px', fontSize: 12.5, lineHeight: 1.5, color: MUTED }}>
             Kata sandi hanya tampil sekali di sini; yang tersimpan di database cuma hash-nya, dan tidak ada
-            yang bisa membacanya kembali. Bagikan ke masing-masing orang, lalu minta mereka menggantinya
-            lewat menu akun di pojok kanan atas.
+            yang bisa membacanya kembali. Catat dulu, baru isi <code>AUTH_AKTIF=1</code> dan deploy ulang untuk
+            menyalakan login. Setelah masuk, minta masing-masing orang menggantinya lewat menu akun di pojok
+            kanan atas.
           </p>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
             <thead>

@@ -44,20 +44,31 @@ export const DEFAULT_PASSWORD = 'chl2026';
 export const authDefaultPassword = () => pick('AUTH_DEFAULT_PASSWORD').value ?? DEFAULT_PASSWORD;
 
 /**
- * Apakah login ditegakkan.
+ * Apakah login ditegakkan. **Bawaannya tidak.**
  *
- * Terikat pada keberadaan database, bukan pada saklar tersendiri, dan itu
- * disengaja. Akun beserta kata sandinya hidup di Postgres; tanpa Neon tidak ada
- * satu pun kredensial yang bisa diperiksa, jadi mewajibkan login di sana berarti
- * layar login yang tidak mungkin dilewati siapa pun. Aplikasi ini juga sudah
- * berjanji tetap jalan dengan data contoh tanpa Neon — janji itu tidak dicabut
- * oleh autentikasi.
+ * Saklarnya eksplisit, dan itu hasil belajar dari versi pertama yang mengikat
+ * autentikasi pada keberadaan `DATABASE_URL`. Kelihatannya rapi — akun hidup di
+ * Postgres, jadi tanpa Postgres tidak ada yang bisa diperiksa — tapi akibatnya
+ * fatal: menyambungkan Neon supaya data bisa *tersimpan* diam-diam juga
+ * menyalakan login, sementara belum ada satu pun akun yang dibuat. Layar login
+ * menyuruh membuka `/setup`, padahal `/setup` hanya untuk manajer. Tidak ada
+ * yang bisa masuk, dan tidak ada jalan untuk membuat akun pertama.
  *
- * Yang perlu diingat: di produksi `DATABASE_URL` selalu terisi, dan pengunjung
- * tidak bisa mengosongkannya. Jadi mode terbuka ini hanya berlaku untuk
- * prototipe lokal, bukan celah yang bisa dipicu dari luar.
+ * Sekarang keduanya dipisah. Menyambungkan database hanya membuat data
+ * tersimpan. Login menyala hanya kalau diminta, dan urutannya jadi tidak bisa
+ * salah: buat akun dulu selagi aplikasi masih terbuka, baru nyalakan.
+ *
+ * Nilai yang diterima: `1`, `true`, `ya`, `on` (huruf besar-kecil bebas).
  */
-export const authAktif = () => Boolean(databaseUrl().value);
+export const AUTH_AKTIF_NAMES = ['AUTH_AKTIF', 'AUTH_ENABLED'];
+export const authAktif = () => {
+  const { value } = pick(...AUTH_AKTIF_NAMES);
+  if (!/^(1|true|ya|on)$/i.test(value ?? '')) return false;
+  // Login tanpa tempat menyimpan akun tidak akan pernah bisa dilewati siapa
+  // pun. Menyalakannya dalam keadaan itu hanya akan mengunci semua orang di
+  // luar, jadi saklarnya diabaikan sampai databasenya ada.
+  return Boolean(databaseUrl().value);
+};
 
 /** Token baca-tulis Vercel Blob. */
 export const blobToken = () => pick('BLOB_READ_WRITE_TOKEN');
